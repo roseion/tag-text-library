@@ -17,13 +17,18 @@ export function buildTagInfos(tags: TagNode[], texts: TextRecord[]): TagInfo[] {
   const byPath = new Map(infos.map((i) => [i.path, i] as const));
   const byId = new Map(infos.map((i) => [i.id, i] as const));
   for (const text of texts) {
+    // 一条文本对每个标签最多计一次：它同时挂了上级和下级时，上级的子树计数不能重复加
+    const counted = new Set<string>();
     for (const tag of new Set(text.tags)) {
       const own = byPath.get(tag);
       if (!own) continue;
       own.directCount += 1;
       let current: TagInfo | undefined = own;
       while (current) {
-        current.subtreeCount += 1;
+        if (!counted.has(current.id)) {
+          counted.add(current.id);
+          current.subtreeCount += 1;
+        }
         current = current.parentId === null ? undefined : byId.get(current.parentId);
       }
     }

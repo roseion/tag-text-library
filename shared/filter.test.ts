@@ -45,6 +45,18 @@ describe('buildTagInfos', () => {
     expect(byId.early).toMatchObject({ directCount: 1, subtreeCount: 1 });
     expect(byId.web).toMatchObject({ directCount: 2, subtreeCount: 2 });
   });
+
+  it('一条文本带了同一子树里的多个标签时，祖先的子树计数只算一次', () => {
+    const multi: TextRecord[] = [
+      rec('m1', '两个标签都在软件下', ['软件/软件开发', '软件/软件开发/初期']),
+      rec('m2', '只挂软件', ['软件']),
+    ];
+    const byId = Object.fromEntries(buildTagInfos(tree, multi).map((i) => [i.id, i]));
+    // 按「软件」筛选列出来的是 2 条，这里的子树计数也必须是 2
+    expect(byId.soft).toMatchObject({ directCount: 1, subtreeCount: 2 });
+    expect(byId.dev).toMatchObject({ directCount: 1, subtreeCount: 1 });
+    expect(byId.early).toMatchObject({ directCount: 1, subtreeCount: 1 });
+  });
 });
 
 describe('filterTexts', () => {
