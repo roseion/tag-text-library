@@ -1,0 +1,343 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import TagChip from './TagChip.vue';
+import TagPicker from './TagPicker.vue';
+import { editorProblem, inTreeOrder } from '../lib/editor.ts';
+import { formatDateTime } from '../lib/format.ts';
+import { isComposing } from '../lib/keys.ts';
+import { deleteCurrent, editorDirty, requestCloseEditor, saveEditor, store, tagInfos } from '../store.ts';
+
+const editor = store.editor;
+const panel = ref<HTMLElement | null>(null);
+const titleInput = ref<HTMLInputElement | null>(null);
+
+const creating = computed(() => editor.mode === 'create');
+const record = computed(() =>
+  editor.mode === 'edit' ? (store.state?.texts.find((text) => text.key === editor.key) ?? null) : null,
+);
+const validPaths = computed(() => new Set(tagInfos.value.map((info) => info.path)));
+/** 不在标签树里的已选标签：保存时原样保留，等「待整理」里处理，但在这里可以先去掉。 */
+const invalidTags = computed(() => editor.tags.filter((path) => !validPaths.value.has(path)));
+const problem = computed(() => editorProblem({ title: editor.title, tags: editor.tags }));
+const status = computed(() => problem.value ?? (editorDirty.value ? '有未保存的改动' : 'Ctrl + Enter 保存'));
+
+function removeTag(path: string): void {
+  editor.tags = inTreeOrder(
+    editor.tags.filter((item) => item !== path),
+    tagInfos.value,
+  );
+}
+
+/** 把 Tab 键限制在抽屉里，别跑到被遮住的页面上去。 */
+function trapTab(event: KeyboardEvent): void {
+  const root = panel.value;
+  if (!root) return;
+  const focusable = [
+    ...root.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>('input, textarea, button'),
+  ].filter((element) => !element.disabled && element.offsetParent !== null);
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (!first) return;
+  const outside = !root.contains(document.activeElement);
+  if (event.shiftKey && (outside || document.activeElement === first)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (outside || document.activeElement === last)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  // 输入法正在组字时的按键是给输入法的；确认框开在上面时按键归确认框处理
+  if (isComposing(event) || store.confirm || event.defaultPrevented) return;
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void saveEditor();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    void requestCloseEditor();
+  } else if (event.key === 'Tab') {
+    trapTab(event);
+  }
+}
+
+// 组件常驻挂载、内容按需渲染，所以“打开后聚焦”要盯着打开状态，不能放在 onMounted 里
+watch(
+  () => editor.open,
+  async (open) => {
+    if (!open) return;
+    await nextTick();
+    titleInput.value?.focus();
+  },
+);
+
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="editor.open" class="drawer-overlay" @mousedown.self="requestCloseEditor">
+      <aside
+        ref="panel"
+        class="drawer"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="creating ? '新建文本' : '编辑文本'"
+      >
+        <header class="drawer-head">
+          <div class="head-text">
+            <h2>{{ creating ? '新建文本' : '编辑文本' }}</h2>
+            <p v-if="record" class="file">
+              <span class="name">{{ record.file }}</span>
+              <span class="sep">·</span>
+              更新于 <span class="num">{{ formatDateTime(record.updated) }}</span>
+            </p>
+          </div>
+          <button class="btn btn-ghost btn-sm" type="button" aria-label="关闭" @click="requestCloseEditor">✕</button>
+        </header>
+
+        <div class="drawer-body">
+          <input
+            ref="titleInput"
+            v-model="editor.title"
+            class="title-input"
+            type="text"
+            placeholder="标题"
+            aria-label="标题"
+          />
+          <textarea
+            v-model="editor.body"
+            class="body-input"
+            placeholder="正文"
+            aria-label="正文"
+            spellcheck="false"
+          ></textarea>
+
+          <section class="tags-block">
+            <div class="block-head">
+              <h3>标签</h3>
+              <span class="muted">勾选上级后会列出它的下级，可多选</span>
+            </div>
+            <div class="chosen">
+              <TagChip v-for="path in editor.tags" :key="path" :path="path" removable @remove="removeTag" />
+              <span v-if="!editor.tags.length" class="chosen-empty">还没有选择标签</span>
+            </div>
+            <p v-if="invalidTags.length" class="invalid-hint">
+              有 {{ invalidTags.length }} 个标签不在标签树里。保存时会原样保留；也可以点 × 去掉，或到「标签管理」的「待整理」里补建。
+            </p>
+            <TagPicker :selected="editor.tags" @update:selected="editor.tags = $event" />
+          </section>
+
+          <input
+            v-model="editor.source"
+            class="input source-input"
+            type="text"
+            placeholder="来源（可选）：网址、书名或出处"
+            aria-label="来源"
+          />
+        </div>
+
+        <footer class="drawer-foot">
+          <button v-if="!creating" class="btn btn-danger" type="button" @click="deleteCurrent">删除</button>
+          <p class="status" role="status" :class="{ warn: !!problem }">{{ status }}</p>
+          <button class="btn" type="button" @click="requestCloseEditor">取消</button>
+          <button class="btn btn-primary" type="button" :disabled="!!problem || editor.saving" @click="saveEditor">
+            {{ editor.saving ? '保存中…' : '保存' }}
+          </button>
+        </footer>
+      </aside>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background: rgb(16 24 22 / 38%);
+  animation: fade-in 0.12s ease-out;
+}
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 100vw);
+  min-width: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  animation: slide-in 0.18s ease-out;
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+.drawer-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 52px;
+  padding: 0 14px 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.head-text {
+  min-width: 0;
+}
+
+.drawer-head h2 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.file {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sep {
+  margin: 0 6px;
+}
+
+.drawer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 18px 24px 24px;
+  overflow: auto;
+}
+
+.title-input {
+  width: 100%;
+  flex: none;
+  height: 40px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.title-input::placeholder {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.title-input:hover {
+  border-bottom-color: var(--line-strong);
+}
+
+.title-input:focus {
+  border-bottom-color: var(--accent);
+  outline: none;
+}
+
+.body-input {
+  flex: 1 0 200px;
+  min-height: 200px;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  resize: none;
+  font-size: 14px;
+  line-height: 1.75;
+  tab-size: 4;
+}
+
+.body-input::placeholder {
+  color: var(--ink-3);
+}
+
+.body-input:focus {
+  background: var(--surface);
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 0;
+}
+
+.tags-block {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.block-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.block-head h3 {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.block-head .muted {
+  font-size: 12px;
+}
+
+.chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.chosen-empty {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.invalid-hint {
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.source-input {
+  flex: none;
+}
+
+.drawer-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.status {
+  flex: 1;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.status.warn {
+  color: var(--warn);
+}
+</style>

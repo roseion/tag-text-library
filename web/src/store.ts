@@ -10,6 +10,7 @@ import {
   type TextRecord,
 } from '@shared/types.ts';
 import * as api from './api.ts';
+import { editorProblem, textPatch } from './lib/editor.ts';
 
 export type View = 'libraries' | 'texts' | 'tags';
 
@@ -19,15 +20,21 @@ export interface Toast {
   text: string;
 }
 
-export interface EditorState {
-  open: boolean;
-  mode: 'create' | 'edit';
-  /** 编辑时是文本的 key */
-  key: string;
+/** 编辑器里一条文本的草稿。 */
+export interface EditorDraft {
   title: string;
   body: string;
   source: string;
   tags: string[];
+}
+
+export interface EditorState extends EditorDraft {
+  open: boolean;
+  mode: 'create' | 'edit';
+  /** 编辑时是文本的 key */
+  key: string;
+  /** 打开时的内容，用来判断有没有改动、哪些字段改了 */
+  original: EditorDraft | null;
   saving: boolean;
 }
 
@@ -57,6 +64,7 @@ export const store = reactive({
     body: '',
     source: '',
     tags: [],
+    original: null,
     saving: false,
   } as EditorState,
   importOpen: false,
@@ -187,6 +195,13 @@ export function toggleTag(id: string, additive = false): void {
 
 // ---------- 编辑器 ----------
 
+const pickDraft = (draft: EditorDraft): EditorDraft => ({
+  title: draft.title,
+  body: draft.body,
+  source: draft.source,
+  tags: [...draft.tags],
+});
+
 export function openCreate(): void {
   Object.assign(store.editor, {
     open: true,
@@ -196,37 +211,61 @@ export function openCreate(): void {
     body: '',
     source: '',
     tags: [],
+    original: null,
     saving: false,
   });
 }
 
 export function openEdit(record: TextRecord): void {
-  Object.assign(store.editor, {
-    open: true,
-    mode: 'edit',
-    key: record.key,
-    title: record.title,
-    body: record.body,
-    source: record.source ?? '',
-    tags: [...record.tags],
-    saving: false,
-  });
+  const draft = pickDraft({ title: record.title, body: record.body, source: record.source ?? '', tags: record.tags });
+  Object.assign(store.editor, { ...draft, open: true, mode: 'edit', key: record.key, original: draft, saving: false });
 }
 
 export function closeEditor(): void {
   store.editor.open = false;
 }
 
+/** 编辑器里有没有还没保存的改动。 */
+export const editorDirty = computed<boolean>(() => {
+  const editor = store.editor;
+  if (!editor.open) return false;
+  const current = pickDraft(editor);
+  return editor.original === null
+    ? current.title !== '' || current.body !== '' || current.source !== '' || current.tags.length > 0
+    : JSON.stringify(current) !== JSON.stringify(editor.original);
+});
+
+/** 关闭编辑器；有未保存的改动时先问一句。 */
+export async function requestCloseEditor(): Promise<void> {
+  if (!editorDirty.value) {
+    closeEditor();
+    return;
+  }
+  if (await confirm({ title: '放弃未保存的改动？', okText: '放弃', danger: true })) closeEditor();
+}
+
 export async function saveEditor(): Promise<boolean> {
   const editor = store.editor;
-  if (!store.state) return false;
-  editor.saving = true;
+  if (!store.state || editor.saving) return false;
+  // 保存按钮在有问题时是灰的；这里再拦一道，是为了 Ctrl+Enter 也能给出提示
+  const problem = editorProblem({ title: editor.title, tags: editor.tags });
+  if (problem) {
+    toast('error', problem);
+    return false;
+  }
   const creating = editor.mode === 'create';
-  const input: TextInput = { title: editor.title, body: editor.body, tags: editor.tags, source: editor.source || null };
+  const draft = pickDraft(editor);
+  // 编辑时只提交真正改动的字段；一处都没改就不打扰文件
+  if (!creating && textPatch(editor.original!, draft) === null) {
+    closeEditor();
+    toast('ok', '没有改动');
+    return true;
+  }
+  editor.saving = true;
   try {
-    if (creating) await api.createText(store.state.library.id, input);
-    else await api.updateText(store.state.library.id, editor.key, input);
-    editor.open = false;
+    if (creating) await api.createText(store.state.library.id, draft);
+    else await api.updateText(store.state.library.id, editor.key, textPatch(editor.original!, draft)!);
+    closeEditor();
     await refreshState();
     toast('ok', creating ? '已新建' : '已保存');
     return true;
@@ -235,6 +274,27 @@ export async function saveEditor(): Promise<boolean> {
     return false;
   } finally {
     editor.saving = false;
+  }
+}
+
+/** 删除正在编辑的文本。文件只是移进 .trash，所以确认框里说明去哪里找回。 */
+export async function deleteCurrent(): Promise<void> {
+  const editor = store.editor;
+  if (!store.state || editor.mode !== 'edit') return;
+  const ok = await confirm({
+    title: `删除「${editor.original?.title ?? editor.title}」？`,
+    message: '文件会移入库文件夹里的 .trash，需要时可以从那里找回。',
+    okText: '删除',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteText(store.state.library.id, editor.key);
+    closeEditor();
+    await refreshState();
+    toast('ok', '已删除');
+  } catch (error) {
+    toast('error', describeError(error));
   }
 }
 

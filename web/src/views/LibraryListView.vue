@@ -4,6 +4,7 @@ import * as api from '../api.ts';
 import ModalDialog from '../components/ModalDialog.vue';
 import { confirm, describeError, loadLibraries, openLibrary, store, toast } from '../store.ts';
 import { hueOf, swatch } from '../lib/tagColor.ts';
+import { isComposing } from '../lib/keys.ts';
 
 type Dialog = 'none' | 'create' | 'rename' | 'open';
 
@@ -174,7 +175,7 @@ async function open(id: string): Promise<void> {
           class="input"
           placeholder="例如：AI提示词库"
           maxlength="80"
-          @keydown.enter="submitCreate"
+          @keydown.enter="!isComposing($event) && submitCreate()"
         />
       </div>
       <p class="muted">会在数据目录下新建一个同名的文件夹。</p>
@@ -194,7 +195,7 @@ async function open(id: string): Promise<void> {
           v-model="name"
           class="input"
           maxlength="80"
-          @keydown.enter="submitRename"
+          @keydown.enter="!isComposing($event) && submitRename()"
         />
       </div>
       <p class="muted">只改显示的名字，文件夹名不变。</p>
@@ -214,7 +215,7 @@ async function open(id: string): Promise<void> {
           v-model="manualPath"
           class="input"
           placeholder="D:\资料\我的文本"
-          @keydown.enter="manualPath && openPath(manualPath)"
+          @keydown.enter="!isComposing($event) && manualPath && openPath(manualPath)"
         />
       </div>
       <p class="muted">

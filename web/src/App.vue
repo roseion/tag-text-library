@@ -5,6 +5,8 @@ import ModalDialog from './components/ModalDialog.vue';
 import ToastHost from './components/ToastHost.vue';
 import LibraryListView from './views/LibraryListView.vue';
 import TextView from './views/TextView.vue';
+import TextEditorDrawer from './components/TextEditorDrawer.vue';
+import { isComposing } from './lib/keys.ts';
 import { allTexts, describeError, openCreate, renameCurrentLibrary, setView, showLibraries, store, toast, undoLast } from './store.ts';
 
 const renaming = ref(false);
@@ -66,7 +68,7 @@ async function submitRename(): Promise<void> {
           v-model="name"
           class="input"
           maxlength="80"
-          @keydown.enter="name.trim() && submitRename()"
+          @keydown.enter="!isComposing($event) && name.trim() && submitRename()"
         />
       </div>
       <p class="muted">只改显示的名字，文件夹名不变。</p>
@@ -76,6 +78,7 @@ async function submitRename(): Promise<void> {
       </template>
     </ModalDialog>
 
+    <TextEditorDrawer />
     <ConfirmDialog />
     <ToastHost />
   </div>

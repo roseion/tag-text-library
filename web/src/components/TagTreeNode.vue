@@ -30,9 +30,7 @@ const expanded = computed(() => !collapsed.value || hidesSelection.value);
         :aria-label="expanded ? `折叠「${node.name}」` : `展开「${node.name}」`"
         :aria-expanded="expanded"
         @click="collapsed = !collapsed"
-      >
-        {{ expanded ? '▾' : '▸' }}
-      </button>
+      ></button>
       <span v-else class="caret-spacer" aria-hidden="true"></span>
       <button
         class="label"
@@ -92,9 +90,24 @@ const expanded = computed(() => !collapsed.value || hidesSelection.value);
   height: 18px;
   padding: 0;
   border-radius: 3px;
+  background: transparent;
   color: var(--ink-3);
-  font-size: 11px;
   line-height: 1;
+}
+
+/* 箭头用边框画，比 ▸ 这类字符在任何缩放下都清晰 */
+.caret::before {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  content: '';
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+
+.caret[aria-expanded='true']::before {
+  transform: rotate(45deg) translate(1px, 1px);
 }
 
 .caret:hover {
