@@ -97,10 +97,16 @@ function openPath(path: string): Promise<void> {
   }, '已打开');
 }
 
-function changeDataRoot(): Promise<void> {
-  return run(async () => {
-    const picked = await api.pickFolder();
-    if (!picked) return;
+async function changeDataRoot(): Promise<void> {
+  const picked = await api.pickFolder();
+  if (!picked) return;
+  const ok = await confirm({
+    title: '把数据目录改成这个文件夹？',
+    message: `${picked}\n\n库列表会改为显示这个文件夹里的库；它里面现在没有库的话，列表会是空的。\n原来目录里的库不会被移动或删除，把数据目录改回去就还能看到。`,
+    okText: '更改',
+  });
+  if (!ok) return;
+  await run(async () => {
     dataRoot.value = (await api.setSettings(picked)).dataRoot;
     await loadLibraries();
     toast('ok', '已更改数据目录');
@@ -222,7 +228,8 @@ async function open(id: string): Promise<void> {
         />
       </div>
       <p class="muted">
-        文件夹里已有的文件不会被移动。缺的库文件（library.yaml、tags.yaml、texts 文件夹）会补上。
+        文件夹里已有的文件不会被移动，只会补上库文件（library.yaml、tags.yaml）。如果文件夹里直接放着 .md / .txt
+        文件，它们就是这个库里的文本；没有的话，文本会放在新建的 texts 子文件夹里。
       </p>
       <template #footer>
         <button class="btn" type="button" @click="dialog = 'none'">取消</button>

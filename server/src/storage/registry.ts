@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { LibraryMeta } from '../../../shared/types.ts';
 import { writeTextAtomic } from './fs.ts';
+import { normalizeTextsDir } from './libraryDir.ts';
 
 const registryFile = (dataRoot: string): string => path.join(dataRoot, 'libraries.json');
 
@@ -12,11 +13,14 @@ export function readRegistry(dataRoot: string): LibraryMeta[] {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(target, 'utf8'));
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is LibraryMeta =>
-        typeof item === 'object' && item !== null &&
-        typeof (item as LibraryMeta).id === 'string' && typeof (item as LibraryMeta).path === 'string',
-    );
+    return parsed
+      .filter(
+        (item): item is LibraryMeta =>
+          typeof item === 'object' && item !== null &&
+          typeof (item as LibraryMeta).id === 'string' && typeof (item as LibraryMeta).path === 'string',
+      )
+      // 早先版本登记的库没有记文本目录，按默认的 texts 算；手改坏的值也在这里纠正
+      .map((item) => ({ ...item, textsDir: normalizeTextsDir(item.textsDir) }));
   } catch {
     return [];
   }

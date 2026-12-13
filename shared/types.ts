@@ -38,12 +38,20 @@ export interface TextRecord {
   file: string;
 }
 
+/** 应用自己新建的库，文本放在这个子目录里 */
+export const DEFAULT_TEXTS_DIR = 'texts';
+
 export interface LibraryMeta {
   id: string;
   name: string;
   /** 库文件夹的绝对路径 */
   path: string;
   createdAt: string;
+  /**
+   * 文本文件放在库文件夹的哪个子目录。应用新建的库是 texts；
+   * 把一个直接放着 .md / .txt 的普通文件夹打开成库时是 .（文件夹本身），这样原有文件原地不动。
+   */
+  textsDir: string;
 }
 
 export interface LibrarySummary extends LibraryMeta {

@@ -48,15 +48,17 @@
 
 ```
 <data 根目录>/
-  libraries.json              库的登记表：[{ id, name, path, createdAt }]
+  libraries.json              库的登记表：[{ id, name, path, createdAt, textsDir }]
   AI提示词库/                  一个库 = 一个文件夹
-    library.yaml              { id, name, createdAt }
+    library.yaml              { id, name, path, createdAt, textsDir }
     tags.yaml                 标签树
-    texts/
-      生成PRD.md              一条文本一个文件
+    texts/                    文本目录：一条文本一个文件
+      生成PRD.md
     .trash/                   软删除的文本
     .history/                 批量操作前的快照，用于撤销
 ```
+
+`textsDir` 记录文本目录是库文件夹的哪个子目录。应用新建的库是 `texts`。把一个**直接放着 `.md` / `.txt` 的普通文件夹**打开成库时是 `.`（文件夹本身），原有文件原地不动就是这个库的文本；文件夹里已经有 `texts/` 的照旧用它。
 
 ### 4.1 文本文件
 
@@ -150,12 +152,12 @@ tags:
 | `POST /libraries/:id/texts` | 新建文本 `{ title, body, tags, source? }` |
 | `PATCH /libraries/:id/texts/:key` | 更新文本 |
 | `DELETE /libraries/:id/texts/:key` | 软删除 |
-| `POST /libraries/:id/texts/batch` | 批量 `{ ids, addTags?, removeTags?, replace?, delete? }` |
+| `POST /libraries/:id/texts/batch` | 批量 `{ keys, addTags?, removeTags?, replace?, delete? }` |
 | `POST /libraries/:id/tags` | 新建标签 `{ parentId, name }` |
 | `POST /libraries/:id/tags/ensure` | 按路径补建缺失的标签层级 `{ paths }` |
 | `POST /libraries/:id/tags/:tagId/rename` · `/move` · `/merge` · `/delete` | 标签树操作 |
 | `POST /libraries/:id/undo` · `GET /libraries/:id/undo` | 撤销上一步 / 查询可撤销的操作 |
-| `POST /libraries/:id/import/files` | 上传文件（multipart），复制进 `texts/` |
+| `POST /libraries/:id/import/files` | 上传文件（multipart），原样复制进库的文本目录 |
 | `POST /libraries/:id/import/paste` | 粘贴导入 `{ items: [{ title, body }] }` |
 | `GET /events` | SSE：库内容变化时推送 `change` 事件 |
 
@@ -173,7 +175,7 @@ tags:
 - **后端**：Node.js 22 + TypeScript + Fastify。开发与运行都用 `tsx` 直接执行 TypeScript；类型检查用 `tsc --noEmit`
 - **前端**：Vue 3 + Vite + TypeScript，手写 CSS，不引入组件库和路由库
 - **共享代码**：标签树模型、筛选逻辑、文件名清理等纯函数放在 `shared/`，由后端测试、前后端共用
-- **索引**：启动时和文件变化时（chokidar 监听 `tags.yaml` 与 `texts/`，防抖 200ms）重建内存索引，并通过 SSE 通知前端
+- **索引**：启动时和文件变化时（chokidar 监听各库文件夹，防抖 200ms）重建内存索引，并通过 SSE 通知前端
 - **运行**：`npm run dev` 开发；`npm run build && npm start` 正式运行；`启动.cmd` 启动服务并打开浏览器。默认地址 `http://127.0.0.1:4790`
 
 ## 11. 测试策略
@@ -188,7 +190,7 @@ tags:
 | 项 | 取舍 |
 |---|---|
 | 数据根目录 | 默认 `<项目>/data/`，可在设置里改 |
-| 扫描范围 | 只扫描 `texts/` 的第一层，不递归子文件夹 |
+| 扫描范围 | 只扫描库的文本目录（见 4. 数据设计里的 `textsDir`）的第一层，不递归子文件夹 |
 | 删除库 | 只移除登记，不动磁盘文件 |
 | 撤销 | 只支持一步 |
 | 端口 | 4790，被占用时自动顺延 |

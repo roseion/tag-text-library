@@ -1,15 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import type { TagNode } from '../../../shared/types.ts';
+import { DEFAULT_TEXTS_DIR, type TagNode } from '../../../shared/types.ts';
 import { newTagId } from '../ids.ts';
 import { writeTextAtomic } from './fs.ts';
 
 export const LIBRARY_FILE = 'library.yaml';
 export const TAGS_FILE = 'tags.yaml';
-export const TEXTS_DIR = 'texts';
+export const TEXTS_DIR = DEFAULT_TEXTS_DIR;
 export const TRASH_DIR = '.trash';
 export const HISTORY_DIR = '.history';
+
+/** 写进 library.yaml 的库信息。 */
+export interface LibraryFileMeta {
+  id: string;
+  name: string;
+  createdAt: string;
+  textsDir: string;
+}
+
+/**
+ * 校验“文本放在哪个子目录”的设置：只接受 . 或一个不带路径分隔符的名字。
+ * 这个值可能被人手改，不能让它指到库文件夹外面去。
+ */
+export function normalizeTextsDir(value: unknown): string {
+  if (value === '.') return '.';
+  if (typeof value === 'string') {
+    const name = value.trim();
+    if (name && name !== '..' && !/[\\:]/.test(name) && !path.isAbsolute(name)) return name;
+  }
+  return DEFAULT_TEXTS_DIR;
+}
 
 const collator = new Intl.Collator('zh-Hans-CN');
 
@@ -17,8 +38,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 建立一个库文件夹需要的结构；已经存在的文件一律不动。 */
-export function initLibraryFolder(dir: string, meta: { id: string; name: string; createdAt: string }): void {
-  fs.mkdirSync(path.join(dir, TEXTS_DIR), { recursive: true });
+export function initLibraryFolder(dir: string, meta: LibraryFileMeta): void {
+  // 文本就放在库文件夹本身时，不另建子目录
+  if (meta.textsDir !== '.') fs.mkdirSync(path.join(dir, meta.textsDir), { recursive: true });
   const libraryFile = path.join(dir, LIBRARY_FILE);
   if (!fs.existsSync(libraryFile)) {
     writeTextAtomic(libraryFile, YAML.stringify(meta, { lineWidth: 0 }));
@@ -41,7 +63,7 @@ export function readLibraryFile(dir: string): Record<string, unknown> {
   }
 }
 
-export function writeLibraryFile(dir: string, meta: { id: string; name: string; createdAt: string }): void {
+export function writeLibraryFile(dir: string, meta: LibraryFileMeta): void {
   writeTextAtomic(path.join(dir, LIBRARY_FILE), YAML.stringify(meta, { lineWidth: 0 }));
 }
 
@@ -70,12 +92,11 @@ export function writeTagTree(dir: string, tags: TagNode[]): void {
   writeTextAtomic(path.join(dir, TAGS_FILE), YAML.stringify({ version: 1, tags }, { lineWidth: 0 }));
 }
 
-/** texts/ 第一层的 .md 与 .txt 文件名，按拼音排序。 */
-export function listTextFilenames(dir: string): string[] {
-  const target = path.join(dir, TEXTS_DIR);
-  if (!fs.existsSync(target)) return [];
+/** 文本目录第一层的 .md 与 .txt 文件名，按拼音排序。textsDir 是文本目录的绝对路径。 */
+export function listTextFilenames(textsDir: string): string[] {
+  if (!fs.existsSync(textsDir)) return [];
   return fs
-    .readdirSync(target)
+    .readdirSync(textsDir)
     .filter((name) => /\.(md|txt)$/i.test(name))
     .sort(collator.compare);
 }

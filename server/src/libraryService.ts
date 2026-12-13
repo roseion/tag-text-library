@@ -3,14 +3,15 @@ import path from 'node:path';
 import { buildTagInfos } from '../../shared/filter.ts';
 import { sanitizeFilename, uniqueFilename } from '../../shared/filename.ts';
 import * as tree from '../../shared/tagTree.ts';
-import type {
-  BatchOp,
-  LibraryMeta,
-  LibraryState,
-  LibrarySummary,
-  TagNode,
-  TextInput,
-  TextRecord,
+import {
+  DEFAULT_TEXTS_DIR,
+  type BatchOp,
+  type LibraryMeta,
+  type LibraryState,
+  type LibrarySummary,
+  type TagNode,
+  type TextInput,
+  type TextRecord,
 } from '../../shared/types.ts';
 import { AppError } from './errors.ts';
 import { newLibraryId, newTagId, newTextId } from './ids.ts';
@@ -20,6 +21,7 @@ import { applySnapshot, forgetFiles, loadLatestSnapshot, SnapshotWriter } from '
 import {
   initLibraryFolder,
   listTextFilenames,
+  normalizeTextsDir,
   readLibraryFile,
   readTagTree,
   TAGS_FILE,
@@ -41,6 +43,20 @@ const asTrimmed = (value: unknown): string => (typeof value === 'string' ? value
 const samePath = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, '-');
+
+/** 库的文本目录；textsDir 为 '.' 时就是库文件夹本身。 */
+const textsDirOf = (library: LibraryMeta): string => path.join(library.path, library.textsDir);
+
+/**
+ * 文本放在库文件夹的哪个子目录。已经是库的文件夹沿用原来的设置；
+ * 第一次打开的普通文件夹如果直接放着 .md / .txt 而没有 texts/，就把文件夹本身当作文本目录，原有文件原地不动。
+ */
+function pickTextsDir(dir: string, recorded: unknown): string {
+  if (typeof recorded === 'string' && asTrimmed(recorded)) return normalizeTextsDir(recorded);
+  if (fs.existsSync(path.join(dir, TEXTS_DIR))) return DEFAULT_TEXTS_DIR;
+  const hasTexts = fs.readdirSync(dir).some((name) => /\.(md|txt)$/i.test(name) && fs.statSync(path.join(dir, name)).isFile());
+  return hasTexts ? '.' : DEFAULT_TEXTS_DIR;
+}
 
 /** 把磁盘上的一个文本文件变成内存里的记录。 */
 function toRecord(
@@ -127,6 +143,7 @@ export class LibraryService {
       name: asTrimmed(name) || folder,
       path: path.join(this.dataRoot, folder),
       createdAt: new Date().toISOString(),
+      textsDir: DEFAULT_TEXTS_DIR,
     };
     initLibraryFolder(meta.path, meta);
     this.saveRegistry([...readRegistry(this.dataRoot), meta]);
@@ -149,6 +166,7 @@ export class LibraryService {
       name: asTrimmed(saved.name) || path.basename(target) || target,
       path: target,
       createdAt: asTrimmed(saved.createdAt) || new Date().toISOString(),
+      textsDir: pickTextsDir(target, saved.textsDir),
     };
     initLibraryFolder(target, meta);
     this.saveRegistry([...libraries, meta]);
@@ -256,7 +274,7 @@ export class LibraryService {
     try {
       snapshot.track(path.join(library.path, TAGS_FILE));
       const files = affected.map((text) => {
-        const file = path.join(library.path, TEXTS_DIR, text.file);
+        const file = path.join(textsDirOf(library), text.file);
         snapshot.track(file);
         return { file, text };
       });
@@ -283,7 +301,7 @@ export class LibraryService {
     const body = typeof input.body === 'string' ? input.body : '';
     const now = new Date().toISOString();
     const meta = buildMeta({ id: newTextId(), title, tags, created: now, updated: now, source: asTrimmed(input.source) || null });
-    const file = uniqueFilename(`${sanitizeFilename(title)}.md`, listTextFilenames(library.path));
+    const file = uniqueFilename(`${sanitizeFilename(title)}.md`, listTextFilenames(textsDirOf(library)));
     this.writeTextFile(library, file, meta, body);
     this.notify(library.id);
     return this.saved(library, file);
@@ -306,11 +324,11 @@ export class LibraryService {
     });
     const file = uniqueFilename(
       `${sanitizeFilename(title)}.md`,
-      listTextFilenames(library.path).filter((name) => name !== record.file),
+      listTextFilenames(textsDirOf(library)).filter((name) => name !== record.file),
     );
     // 先写新文件再删旧文件：写失败时原文还在
     this.writeTextFile(library, file, meta, body);
-    if (file !== record.file) fs.rmSync(path.join(library.path, TEXTS_DIR, record.file), { force: true });
+    if (file !== record.file) fs.rmSync(path.join(textsDirOf(library), record.file), { force: true });
     this.notify(library.id);
     return this.saved(library, file);
   }
@@ -348,7 +366,7 @@ export class LibraryService {
     const snapshot = new SnapshotWriter(library.path, '批量操作');
     try {
       const files = targets.map((text) => {
-        const file = path.join(library.path, TEXTS_DIR, text.file);
+        const file = path.join(textsDirOf(library), text.file);
         snapshot.track(file);
         return { file, text };
       });
@@ -373,10 +391,10 @@ export class LibraryService {
     return { affected: targets.length };
   }
 
-  /** 把一批文件原样复制进 texts/。不加头部、不改内容，所以它们进入「未分类」，之后批量打标签。 */
+  /** 把一批文件原样复制进库的文本目录。不加头部、不改内容，所以它们进入「未分类」，之后批量打标签。 */
   importFiles(id: string, files: { name: string; data: Buffer }[]): { imported: number } {
     const library = this.meta(id);
-    const taken = new Set(listTextFilenames(library.path));
+    const taken = new Set(listTextFilenames(textsDirOf(library)));
     const snapshot = new SnapshotWriter(library.path, '导入文件');
     let imported = 0;
     try {
@@ -385,7 +403,7 @@ export class LibraryService {
         const original = path.basename(asTrimmed(item?.name));
         if (!/\.(md|txt)$/i.test(original)) continue;
         const file = uniqueFilename(`${sanitizeFilename(original.replace(/\.(md|txt)$/i, ''))}.md`, taken);
-        const target = path.join(library.path, TEXTS_DIR, file);
+        const target = path.join(textsDirOf(library), file);
         snapshot.track(target);
         writeTextAtomic(target, Buffer.from(item.data).toString('utf8'));
         taken.add(file);
@@ -403,7 +421,7 @@ export class LibraryService {
   /** 连续粘贴的多段文本，各存成一个文件。没填标题时取正文开头，标签为空。 */
   importPaste(id: string, items: { title?: string; body: string }[]): { imported: number } {
     const library = this.meta(id);
-    const taken = new Set(listTextFilenames(library.path));
+    const taken = new Set(listTextFilenames(textsDirOf(library)));
     const now = new Date().toISOString();
     const snapshot = new SnapshotWriter(library.path, '粘贴导入');
     let imported = 0;
@@ -413,7 +431,7 @@ export class LibraryService {
         const title = asTrimmed(item?.title) || body.replace(/\s+/g, ' ').trim().slice(0, 20);
         if (!title) continue;
         const file = uniqueFilename(`${sanitizeFilename(title)}.md`, taken);
-        const target = path.join(library.path, TEXTS_DIR, file);
+        const target = path.join(textsDirOf(library), file);
         snapshot.track(target);
         const meta = buildMeta({ id: newTextId(), title, tags: [], created: now, updated: now, source: null });
         writeTextAtomic(target, serializeTextFile(meta, body));
@@ -446,8 +464,8 @@ export class LibraryService {
     const tags = readTagTree(library.path);
     const validPaths = new Set(tree.tagPathMap(tags).values());
     const seenIds = new Set<string>();
-    const texts = listTextFilenames(library.path).map((file) => {
-      const { meta, body } = parseTextFile(fs.readFileSync(path.join(library.path, TEXTS_DIR, file), 'utf8'));
+    const texts = listTextFilenames(textsDirOf(library)).map((file) => {
+      const { meta, body } = parseTextFile(fs.readFileSync(path.join(textsDirOf(library), file), 'utf8'));
       return toRecord(file, meta, body, validPaths, seenIds);
     });
     return { tags, texts };
@@ -484,15 +502,16 @@ export class LibraryService {
   }
 
   private writeTextFile(library: LibraryMeta, file: string, meta: Record<string, unknown>, body: string): void {
-    writeTextAtomic(path.join(library.path, TEXTS_DIR, file), serializeTextFile(meta, body));
+    writeTextAtomic(path.join(textsDirOf(library), file), serializeTextFile(meta, body));
   }
 
   private moveToTrash(library: LibraryMeta, file: string): void {
+    const source = path.join(textsDirOf(library), file);
     const trashDir = path.join(library.path, TRASH_DIR);
     fs.mkdirSync(trashDir, { recursive: true });
-    fs.renameSync(path.join(library.path, TEXTS_DIR, file), path.join(trashDir, `${stamp()}-${file}`));
-    // 已经删掉的文本不能再被“撤销”恢复回来
-    forgetFiles(library.path, [`${TEXTS_DIR}/${file}`]);
+    fs.renameSync(source, path.join(trashDir, `${stamp()}-${file}`));
+    // 已经删掉的文本不能再被“撤销”恢复回来。快照里记的是相对库文件夹的路径
+    forgetFiles(library.path, [path.relative(library.path, source).split(path.sep).join('/')]);
   }
 }
 

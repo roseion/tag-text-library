@@ -50,9 +50,49 @@ describe('库', () => {
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'a.md'), '内容');
     const lib = svc.openLibrary(dir);
-    expect(fs.readdirSync(dir).sort()).toEqual(['.gitattributes', 'a.md', 'library.yaml', 'tags.yaml', 'texts']);
-    expect(svc.getState(lib.id).texts).toEqual([]);
+    // 文件夹里直接放着文本文件：它本身就是文本目录，不另建 texts/
+    expect(lib.textsDir).toBe('.');
+    expect(fs.readdirSync(dir).sort()).toEqual(['.gitattributes', 'a.md', 'library.yaml', 'tags.yaml']);
+    expect(svc.getState(lib.id).texts.map((t) => [t.title, t.body])).toEqual([['a', '内容']]);
     expect(codeOf(() => svc.openLibrary(dir))).toBe('ALREADY_OPEN');
+  });
+
+  it('把装着文本文件的普通文件夹打开成库后，新建、改标签、删除都落在文件夹本身', () => {
+    const dir = path.join(dataRoot, '我的提示词');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, '甲.md'), '---\nid: ext_a\ntitle: 甲\ntags:\n  - 分类\n---\n正文甲');
+    fs.writeFileSync(path.join(dir, '乙.txt'), '纯文本');
+    fs.writeFileSync(path.join(dir, '说明.pdf'), 'pdf');
+    const lib = svc.openLibrary(dir);
+    expect(fs.readdirSync(dir).sort()).toEqual(['.gitattributes', 'library.yaml', 'tags.yaml', '乙.txt', '甲.md', '说明.pdf'].sort());
+    expect(svc.getState(lib.id).texts.map((t) => t.title).sort()).toEqual(['乙', '甲']);
+
+    svc.createTag(lib.id, { parentId: null, name: '分类' });
+    svc.createText(lib.id, { title: '丙', body: '正文丙', tags: ['分类'] });
+    expect(read(dir, '丙.md')).toContain('正文丙');
+    svc.renameTag(lib.id, svc.getState(lib.id).tagInfos[0].id, '类别');
+    expect(read(dir, '甲.md')).toContain('  - 类别');
+    expect(read(dir, '甲.md')).toContain('正文甲');
+    const yi = svc.getState(lib.id).texts.find((t) => t.title === '乙')!;
+    svc.deleteText(lib.id, yi.key);
+    expect(fs.existsSync(path.join(dir, '乙.txt'))).toBe(false);
+    expect(fs.readdirSync(path.join(dir, '.trash'))[0].endsWith('乙.txt')).toBe(true);
+
+    // 这个设置记在库里，重命名与登记表都带着
+    expect(svc.renameLibrary(lib.id, '新名').textsDir).toBe('.');
+    expect(svc.listLibraries()[0].textsDir).toBe('.');
+    expect(read(dir, 'library.yaml')).toContain('textsDir: .');
+  });
+
+  it('文件夹里已经有 texts 子文件夹时照旧用它，根目录的文件不当作文本', () => {
+    const dir = path.join(dataRoot, '规范的库');
+    fs.mkdirSync(path.join(dir, 'texts'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'texts', '丁.md'), '---\nid: ext_d\ntitle: 丁\n---\n正文丁');
+    fs.writeFileSync(path.join(dir, 'README.md'), '说明');
+    const lib = svc.openLibrary(dir);
+    expect(lib.textsDir).toBe('texts');
+    expect(svc.getState(lib.id).texts.map((t) => t.title)).toEqual(['丁']);
+    expect(fs.existsSync(path.join(dir, 'README.md'))).toBe(true);
   });
 
   it('重命名只改登记与 library.yaml；移除登记不删文件', () => {
