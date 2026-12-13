@@ -25,6 +25,12 @@ export interface Snapshot {
 
 const toPosix = (value: string): string => value.split(path.sep).join('/');
 
+type Manifest = Pick<Snapshot, 'label' | 'createdAt' | 'undone' | 'entries'>;
+
+const writeManifest = (dir: string, manifest: Manifest): void => {
+  writeTextAtomic(path.join(dir, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+};
+
 /** 一次操作开始时登记将要改动的文件；出错时整体回滚，成功后留下可撤销的快照。 */
 export class SnapshotWriter {
   private readonly entries = new Map<string, HistoryEntry>();
@@ -54,13 +60,12 @@ export class SnapshotWriter {
 
   commit(): void {
     fs.mkdirSync(this.dir, { recursive: true });
-    const manifest = {
+    writeManifest(this.dir, {
       label: this.label,
       createdAt: new Date().toISOString(),
       undone: false,
       entries: [...this.entries.values()],
-    };
-    writeTextAtomic(path.join(this.dir, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+    });
     pruneHistory(path.dirname(this.dir), KEEP);
   }
 
@@ -116,10 +121,27 @@ export function applySnapshot(libraryDir: string, snapshot: Snapshot): void {
       fs.rmSync(target, { force: true });
     }
   }
-  writeTextAtomic(
-    path.join(snapshot.dir, MANIFEST),
-    `${JSON.stringify({ ...snapshot, undone: true, dir: undefined }, null, 2)}\n`,
-  );
+  const { dir, ...rest } = snapshot;
+  writeManifest(dir, { ...rest, undone: true });
+}
+
+/**
+ * 文本被删除后，把它从最近一次可撤销的快照里拿掉：否则撤销更早的操作时，
+ * 会把已经删掉的文件原样恢复回来。拿掉后快照里什么都不剩，这份快照就作废。
+ * removed 是相对库文件夹的路径（统一用 / 分隔）。
+ */
+export function forgetFiles(libraryDir: string, removed: readonly string[]): void {
+  const snapshot = loadLatestSnapshot(libraryDir);
+  if (!snapshot) return;
+  const kept = snapshot.entries.filter((entry) => !removed.includes(entry.file));
+  if (kept.length === snapshot.entries.length) return;
+  const { dir, ...rest } = snapshot;
+  if (kept.length > 0) {
+    for (const entry of snapshot.entries) {
+      if (!kept.includes(entry) && entry.backup !== null) fs.rmSync(path.join(dir, entry.backup), { force: true });
+    }
+  }
+  writeManifest(dir, { ...rest, entries: kept, undone: kept.length === 0 });
 }
 
 /** 只保留最近 keep 个快照目录。 */

@@ -16,7 +16,7 @@ import { AppError } from './errors.ts';
 import { newLibraryId, newTagId, newTextId } from './ids.ts';
 import { parseTextFile, serializeTextFile } from './storage/frontmatter.ts';
 import { writeTextAtomic } from './storage/fs.ts';
-import { applySnapshot, loadLatestSnapshot, SnapshotWriter } from './storage/history.ts';
+import { applySnapshot, forgetFiles, loadLatestSnapshot, SnapshotWriter } from './storage/history.ts';
 import {
   initLibraryFolder,
   listTextFilenames,
@@ -315,6 +315,7 @@ export class LibraryService {
     return this.saved(library, file);
   }
 
+  /** 删除文本是移入 .trash，不走快照。 */
   deleteText(id: string, key: string): void {
     const library = this.meta(id);
     const record = this.findRecord(library, key);
@@ -490,6 +491,8 @@ export class LibraryService {
     const trashDir = path.join(library.path, TRASH_DIR);
     fs.mkdirSync(trashDir, { recursive: true });
     fs.renameSync(path.join(library.path, TEXTS_DIR, file), path.join(trashDir, `${stamp()}-${file}`));
+    // 已经删掉的文本不能再被“撤销”恢复回来
+    forgetFiles(library.path, [`${TEXTS_DIR}/${file}`]);
   }
 }
 

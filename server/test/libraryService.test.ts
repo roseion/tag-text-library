@@ -196,6 +196,25 @@ describe('标签树操作', () => {
     expect(read(file)).toBe(before.replace('tags:\n  - 软件/软件开发', 'tags: []'));
   });
 
+  it('删掉某条文本后撤销更早的操作，不会把删掉的文本复活', () => {
+    const { lib, rec } = setup();
+    svc.createText(lib.id, { title: '另一条', body: '', tags: ['软件'] });
+    svc.renameTag(lib.id, idOf(lib.id, '软件'), '技术');
+    svc.deleteText(lib.id, rec.key);
+    expect(svc.undo(lib.id)).toBe(true);
+    expect(svc.getState(lib.id).texts.map((t) => t.title)).toEqual(['另一条']);
+    expect(read(lib.path, 'tags.yaml')).toContain('name: 软件');
+    expect(fs.readdirSync(path.join(lib.path, 'texts'))).toEqual(['另一条.md']);
+  });
+
+  it('快照里只有被删掉的文本时，这份快照作废，不再提供撤销', () => {
+    const { lib, rec } = setup();
+    svc.batchTexts(lib.id, { keys: [rec.key], addTags: ['软件'] });
+    svc.deleteText(lib.id, rec.key);
+    expect(svc.getState(lib.id).undo).toBeNull();
+    expect(svc.undo(lib.id)).toBe(false);
+  });
+
   it('每次操作后可一步撤销，文件恢复为操作前的内容', () => {
     const { lib, file } = setup();
     const beforeFile = read(file);
