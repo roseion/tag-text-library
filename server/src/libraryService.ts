@@ -4,6 +4,7 @@ import { buildTagInfos } from '../../shared/filter.ts';
 import { sanitizeFilename, uniqueFilename } from '../../shared/filename.ts';
 import * as tree from '../../shared/tagTree.ts';
 import type {
+  BatchOp,
   LibraryMeta,
   LibraryState,
   LibrarySummary,
@@ -311,6 +312,112 @@ export class LibraryService {
     this.notify(library.id);
   }
 
+  /** 给一批文本加、去、替换标签，或整体删除。加的标签和替换的目标必须在树里存在；去掉后没有标签的进入未分类。 */
+  batchTexts(id: string, op: BatchOp): { affected: number } {
+    const library = this.meta(id);
+    const keys = new Set(Array.isArray(op?.keys) ? op.keys.map(asTrimmed).filter(Boolean) : []);
+    const targets = this.scan(library).texts.filter((text) => keys.has(text.key));
+    // 删除是移入 .trash，不走快照，也不占掉“撤销上一步”
+    if (op?.delete) {
+      for (const text of targets) this.moveToTrash(library, text.file);
+      this.notify(library.id);
+      return { affected: targets.length };
+    }
+    const known = this.knownTagPaths(library);
+    const addTags = requireKnownTags(known, op?.addTags);
+    const removeTags = (Array.isArray(op?.removeTags) ? op.removeTags : []).map(asTrimmed).filter(Boolean);
+    const replace = (Array.isArray(op?.replace) ? op.replace : [])
+      .map((item) => {
+        const from = asTrimmed(item?.from);
+        const [to] = requireKnownTags(known, [item?.to]);
+        return { from, to };
+      })
+      .filter((item) => item.from !== '');
+
+    const snapshot = new SnapshotWriter(library.path, '批量操作');
+    try {
+      const files = targets.map((text) => {
+        const file = path.join(library.path, TEXTS_DIR, text.file);
+        snapshot.track(file);
+        return { file, text };
+      });
+      for (const { file, text } of files) {
+        const tags = [
+          ...text.tags
+            .filter((tag) => !removeTags.includes(tag))
+            .map((tag) => replace.find((item) => item.from === tag)?.to ?? tag),
+          ...addTags,
+        ];
+        const next = [...new Set(tags)];
+        if (next.length === text.tags.length && next.every((tag, index) => tag === text.tags[index])) continue;
+        const { meta, body } = parseTextFile(fs.readFileSync(file, 'utf8'));
+        writeTextAtomic(file, serializeTextFile(withTags(meta, text, next), body));
+      }
+      snapshot.commit();
+    } catch (error) {
+      snapshot.rollback();
+      throw error;
+    }
+    this.notify(library.id);
+    return { affected: targets.length };
+  }
+
+  /** 把一批文件原样复制进 texts/。不加头部、不改内容，所以它们进入「未分类」，之后批量打标签。 */
+  importFiles(id: string, files: { name: string; data: Buffer }[]): { imported: number } {
+    const library = this.meta(id);
+    const taken = new Set(listTextFilenames(library.path));
+    const snapshot = new SnapshotWriter(library.path, '导入文件');
+    let imported = 0;
+    try {
+      for (const item of Array.isArray(files) ? files : []) {
+        // 浏览器选文件夹时 name 可能带相对路径，只取文件名
+        const original = path.basename(asTrimmed(item?.name));
+        if (!/\.(md|txt)$/i.test(original)) continue;
+        const file = uniqueFilename(`${sanitizeFilename(original.replace(/\.(md|txt)$/i, ''))}.md`, taken);
+        const target = path.join(library.path, TEXTS_DIR, file);
+        snapshot.track(target);
+        writeTextAtomic(target, Buffer.from(item.data).toString('utf8'));
+        taken.add(file);
+        imported += 1;
+      }
+      if (imported > 0) snapshot.commit();
+    } catch (error) {
+      snapshot.rollback();
+      throw error;
+    }
+    this.notify(library.id);
+    return { imported };
+  }
+
+  /** 连续粘贴的多段文本，各存成一个文件。没填标题时取正文开头，标签为空。 */
+  importPaste(id: string, items: { title?: string; body: string }[]): { imported: number } {
+    const library = this.meta(id);
+    const taken = new Set(listTextFilenames(library.path));
+    const now = new Date().toISOString();
+    const snapshot = new SnapshotWriter(library.path, '粘贴导入');
+    let imported = 0;
+    try {
+      for (const item of Array.isArray(items) ? items : []) {
+        const body = typeof item?.body === 'string' ? item.body : '';
+        const title = asTrimmed(item?.title) || body.replace(/\s+/g, ' ').trim().slice(0, 20);
+        if (!title) continue;
+        const file = uniqueFilename(`${sanitizeFilename(title)}.md`, taken);
+        const target = path.join(library.path, TEXTS_DIR, file);
+        snapshot.track(target);
+        const meta = buildMeta({ id: newTextId(), title, tags: [], created: now, updated: now, source: null });
+        writeTextAtomic(target, serializeTextFile(meta, body));
+        taken.add(file);
+        imported += 1;
+      }
+      if (imported > 0) snapshot.commit();
+    } catch (error) {
+      snapshot.rollback();
+      throw error;
+    }
+    this.notify(library.id);
+    return { imported };
+  }
+
   // ---------- 内部 ----------
 
   private meta(id: string): LibraryMeta {
@@ -343,12 +450,13 @@ export class LibraryService {
 
   /** 应用内保存必须至少有一个标签，且每个标签都要在树里存在。 */
   private requireTags(library: LibraryMeta, tags: unknown): string[] {
-    const list = [...new Set(Array.isArray(tags) ? tags.map(asTrimmed).filter(Boolean) : [])];
+    const list = Array.isArray(tags) ? tags.map(asTrimmed).filter(Boolean) : [];
     if (list.length === 0) throw new AppError('TAG_REQUIRED', '至少选择一个标签');
-    const known = new Set(tree.tagPathMap(readTagTree(library.path)).values());
-    const missing = list.find((tag) => !known.has(tag));
-    if (missing !== undefined) throw new AppError('TAG_NOT_FOUND', `有标签不存在：${missing}`);
-    return list;
+    return requireKnownTags(this.knownTagPaths(library), list);
+  }
+
+  private knownTagPaths(library: LibraryMeta): Set<string> {
+    return new Set(tree.tagPathMap(readTagTree(library.path)).values());
   }
 
   private writeTextFile(library: LibraryMeta, file: string, meta: Record<string, unknown>, body: string): void {
@@ -366,4 +474,26 @@ function requireTitle(title: unknown): string {
   const clean = asTrimmed(title);
   if (!clean) throw new AppError('TITLE_REQUIRED', '请填写标题');
   return clean;
+}
+
+/** 每个标签都必须在树里存在。 */
+function requireKnownTags(known: Set<string>, tags: unknown): string[] {
+  const list = [...new Set(Array.isArray(tags) ? tags.map(asTrimmed).filter(Boolean) : [])];
+  const missing = list.find((tag) => !known.has(tag));
+  if (missing !== undefined) throw new AppError('TAG_NOT_FOUND', `有标签不存在：${missing}`);
+  return list;
+}
+
+/** 改写一条文本的标签。外部放进来的文件没有头部，应用第一次写它时把头部补全。 */
+function withTags(meta: Record<string, unknown>, text: TextRecord, tags: string[]): Record<string, unknown> {
+  if (typeof meta.id === 'string' && meta.id) return { ...meta, tags };
+  const now = new Date().toISOString();
+  return buildMeta({
+    id: newTextId(),
+    title: text.title,
+    tags,
+    created: text.created ?? now,
+    updated: text.updated ?? now,
+    source: text.source,
+  });
 }

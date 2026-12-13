@@ -203,3 +203,77 @@ describe('标签树操作', () => {
     expect([read(file), read(other)]).toEqual(before);
   });
 });
+
+describe('批量与导入', () => {
+  const setup = () => {
+    const lib = svc.createLibrary('库');
+    svc.createTag(lib.id, { parentId: null, name: 'A' });
+    svc.createTag(lib.id, { parentId: null, name: 'B' });
+    const a = svc.createText(lib.id, { title: '甲', body: '1', tags: ['A'] });
+    const b = svc.createText(lib.id, { title: '乙', body: '2', tags: ['A'] });
+    return { lib, keys: [a.key, b.key] };
+  };
+
+  it('批量加、去、替换标签；去到没有标签时进入未分类', () => {
+    const { lib, keys } = setup();
+    svc.batchTexts(lib.id, { keys, addTags: ['B'], replace: [{ from: 'A', to: 'B' }] });
+    expect(svc.getState(lib.id).texts.map((t) => t.tags)).toEqual([['B'], ['B']]);
+    svc.batchTexts(lib.id, { keys: [keys[0]], removeTags: ['B'] });
+    expect(svc.getState(lib.id).texts.map((t) => t.tags)).toEqual([[], ['B']]);
+  });
+
+  it('批量操作可撤销', () => {
+    const { lib, keys } = setup();
+    svc.batchTexts(lib.id, { keys, addTags: ['B'] });
+    expect(svc.undo(lib.id)).toBe(true);
+    expect(svc.getState(lib.id).texts.every((t) => t.tags.length === 1)).toBe(true);
+  });
+
+  it('批量加的标签必须存在', () => {
+    const { lib, keys } = setup();
+    expect(codeOf(() => svc.batchTexts(lib.id, { keys, addTags: ['不存在'] }))).toBe('TAG_NOT_FOUND');
+    expect(svc.getState(lib.id).texts.every((t) => t.tags.length === 1)).toBe(true);
+  });
+
+  it('批量删除移入 .trash，并且不占用撤销', () => {
+    const { lib, keys } = setup();
+    const undoBefore = svc.getState(lib.id).undo;
+    svc.batchTexts(lib.id, { keys, delete: true });
+    expect(svc.getState(lib.id).texts).toEqual([]);
+    expect(fs.readdirSync(path.join(lib.path, '.trash'))).toHaveLength(2);
+    expect(svc.getState(lib.id).undo).toEqual(undoBefore);
+  });
+
+  it('导入文件：原样复制进 texts/ 并进入未分类，重名追加序号', () => {
+    const { lib } = setup();
+    const result = svc.importFiles(lib.id, [
+      { name: '提示.txt', data: Buffer.from('内容一') },
+      { name: '提示.md', data: Buffer.from('内容二') },
+    ]);
+    expect(result).toEqual({ imported: 2 });
+    const untagged = svc.getState(lib.id).texts.filter((t) => t.tags.length === 0);
+    expect(untagged.map((t) => t.title).sort()).toEqual(['提示', '提示 (2)']);
+    expect(read(lib.path, 'texts', '提示.md')).toBe('内容一');
+  });
+
+  it('粘贴导入：写入头部，标签为空，标题缺省取正文开头', () => {
+    const { lib } = setup();
+    svc.importPaste(lib.id, [{ title: '', body: '一段没有标题的正文' }, { title: '有标题', body: '正文' }]);
+    const untagged = svc.getState(lib.id).texts.filter((t) => t.tags.length === 0);
+    expect(untagged.map((t) => t.title).sort()).toEqual(['一段没有标题的正文', '有标题']);
+    expect(untagged.every((t) => t.id !== null)).toBe(true);
+  });
+
+  it('外部放进 texts/ 的文件会被识别，补建标签后离开待整理', () => {
+    const { lib } = setup();
+    fs.writeFileSync(
+      path.join(lib.path, 'texts', '外来的.md'),
+      '---\nid: ext\ntitle: 外来\ntags:\n  - 软件/测试\n---\n正文',
+    );
+    expect(svc.getState(lib.id).texts.find((t) => t.key === 'ext')!.invalidTags).toEqual(['软件/测试']);
+    svc.ensureTags(lib.id, ['软件/测试']);
+    const fixed = svc.getState(lib.id).texts.find((t) => t.key === 'ext')!;
+    expect(fixed.invalidTags).toEqual([]);
+    expect(fixed.tags).toEqual(['软件/测试']);
+  });
+});
