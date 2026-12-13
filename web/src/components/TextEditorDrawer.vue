@@ -49,6 +49,9 @@ function trapTab(event: KeyboardEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // 监听挂在 window 上且常驻，抽屉关着时按键与它无关（否则会截走别处对话框的 Esc，
+  // 甚至把已经放弃的草稿用 Ctrl+Enter 存进文件）
+  if (!editor.open) return;
   // 输入法正在组字时的按键是给输入法的；确认框开在上面时按键归确认框处理
   if (isComposing(event) || store.confirm || event.defaultPrevented) return;
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -156,7 +159,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .drawer-overlay {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 40;
   display: flex;
   justify-content: flex-end;
   background: rgb(16 24 22 / 38%);

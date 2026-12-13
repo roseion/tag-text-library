@@ -137,16 +137,19 @@ async function open(id: string): Promise<void> {
         v-for="library in store.libraries"
         :key="library.id"
         class="card"
+        role="button"
         tabindex="0"
+        :aria-label="`打开库「${library.name}」`"
         @click="open(library.id)"
         @keydown.enter="open(library.id)"
+        @keydown.space.prevent="open(library.id)"
       >
         <div class="card-title">
           <span class="swatch" :style="{ background: colorOf(library.id).solid }" aria-hidden="true"></span>
           <h2>{{ library.name }}</h2>
         </div>
-        <p class="card-stats num">
-          {{ library.textCount }} 条文本 · {{ library.tagCount }} 个标签
+        <p class="card-stats">
+          <span class="num">{{ library.textCount }}</span> 条文本 · <span class="num">{{ library.tagCount }}</span> 个标签
         </p>
         <p class="card-path" :title="library.path">{{ library.path }}</p>
         <div class="card-actions" @click.stop>

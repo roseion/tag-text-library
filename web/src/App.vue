@@ -4,6 +4,7 @@ import ConfirmDialog from './components/ConfirmDialog.vue';
 import ModalDialog from './components/ModalDialog.vue';
 import ToastHost from './components/ToastHost.vue';
 import LibraryListView from './views/LibraryListView.vue';
+import TagManagerView from './views/TagManagerView.vue';
 import TextView from './views/TextView.vue';
 import TextEditorDrawer from './components/TextEditorDrawer.vue';
 import { isComposing } from './lib/keys.ts';
@@ -58,6 +59,7 @@ async function submitRename(): Promise<void> {
     <main class="main">
       <LibraryListView v-if="store.view === 'libraries'" />
       <TextView v-else-if="store.view === 'texts'" />
+      <TagManagerView v-else-if="store.view === 'tags'" />
     </main>
 
     <ModalDialog :open="renaming" title="重命名库" @close="renaming = false">

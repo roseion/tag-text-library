@@ -17,7 +17,7 @@ import { store } from '../store.ts';
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 60;
+  z-index: 80;
   display: flex;
   flex-direction: column;
   align-items: flex-end;

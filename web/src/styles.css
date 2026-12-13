@@ -202,6 +202,12 @@ button {
   color: var(--ink);
 }
 
+/* 空状态是居中的单列网格，按钮别被最宽的那行文字撑开 */
+.empty > .btn {
+  justify-self: center;
+  margin-top: 6px;
+}
+
 /* ---------- 对话框 ---------- */
 
 .overlay {
