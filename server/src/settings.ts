@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { writeTextAtomic } from './storage/fs.ts';
 
 /** 项目根目录，即 server/src 的上两级。 */
-export const projectRoot: string = fileURLToPath(new URL('../../..', import.meta.url));
+export const projectRoot: string = fileURLToPath(new URL('../..', import.meta.url));
 
 export interface Settings {
   /** 所有库文件夹的存放位置 */

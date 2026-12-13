@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let dataRoot: string;
 let settingsFile: string;
@@ -188,6 +191,17 @@ describe('接口', () => {
     await call(app, 'POST', '/api/libraries', { name: '库' });
     expect((await call(app, 'GET', '/api/libraries')).body).toMatchObject([{ name: '库', textCount: 0, tagCount: 0 }]);
     expect((await call(app, 'GET', '/api/settings')).body).toEqual({ dataRoot: path.resolve(dataRoot) });
+    await app.close();
+  });
+
+  const webRoot = path.resolve(__dirname, '../../dist/web');
+
+  it.skipIf(!fs.existsSync(path.join(webRoot, 'index.html')))('构建了前端时，首页返回页面而不是 404', async () => {
+    const app = await openApp();
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('<div id="app"></div>');
     await app.close();
   });
 });
