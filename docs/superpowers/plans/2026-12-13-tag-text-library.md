@@ -53,9 +53,11 @@ web/
   src/
     main.ts  App.vue  api.ts  store.ts  styles.css
     views/LibraryListView.vue  views/TextView.vue  views/TagManagerView.vue
-    components/TagTree.vue  TagPicker.vue  TextEditorDrawer.vue  BatchBar.vue
-    components/ImportDialog.vue  ConfirmDialog.vue  ToastHost.vue
+    components/TagTreeNode.vue  TagChip.vue  TagPicker.vue  TextEditorDrawer.vue  BatchBar.vue
+    components/ImportDialog.vue  ModalDialog.vue  ConfirmDialog.vue  ToastHost.vue
+    lib/                        界面背后的纯逻辑（可单测）：editor / tagAdmin / batch / tagColor / format / paste / keys
 scripts/dev.mjs               同时启动接口服务与 Vite
+scripts/start.mjs             「启动.cmd」的实际内容：检查 Node 版本、按需安装依赖、构建、启动
 启动.cmd  README.md
 ```
 
@@ -67,7 +69,7 @@ scripts/dev.mjs               同时启动接口服务与 Vite
 - Create: `package.json`, `tsconfig.json`, `vitest.config.ts`, `.gitattributes`, `web/tsconfig.json`, `web/vite.config.ts`
 - Test: `shared/smoke.test.ts`
 
-- [ ] **Step 1: 初始化 package.json 并安装依赖**
+- [x] **Step 1: 初始化 package.json 并安装依赖**
 
 ```json
 {
@@ -88,7 +90,7 @@ scripts/dev.mjs               同时启动接口服务与 Vite
 
 依赖：`fastify @fastify/static @fastify/multipart yaml chokidar vue`；开发依赖：`typescript tsx vite @vitejs/plugin-vue vue-tsc vitest @types/node`。
 
-- [ ] **Step 2: 写配置**
+- [x] **Step 2: 写配置**
 
 `tsconfig.json`（覆盖 `shared` 与 `server`）：`"module": "NodeNext"`、`"moduleResolution": "NodeNext"`、`"target": "ES2022"`、`"strict": true`、`"noEmit": true`、`"allowImportingTsExtensions": true`、`"types": ["node"]`、`"include": ["shared", "server"]`。导入 shared 时统一用 `../../shared/xxx.ts` 相对路径。
 
@@ -101,7 +103,7 @@ export default defineConfig({ test: { include: ['shared/**/*.test.ts', 'server/*
 
 `.gitattributes`：`* text=auto eol=lf`。
 
-- [ ] **Step 3: 写冒烟测试并运行**
+- [x] **Step 3: 写冒烟测试并运行**
 
 ```ts
 import { expect, it } from 'vitest';
@@ -110,7 +112,7 @@ it('测试框架可用', () => { expect(1 + 1).toBe(2); });
 
 Run: `npm test`　Expected: 1 passed
 
-- [ ] **Step 4: Commit**　`chore: 工程脚手架`
+- [x] **Step 4: Commit**　`chore: 工程脚手架`
 
 ---
 
@@ -147,7 +149,7 @@ export interface BatchOp { keys: string[]; addTags?: string[]; removeTags?: stri
 
 **Produces（`shared/filename.ts`）:** `sanitizeFilename(title: string): string`、`uniqueFilename(name: string, taken: Iterable<string>): string`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -183,13 +185,13 @@ describe('uniqueFilename', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run shared/filename.test.ts`　Expected: FAIL（模块不存在）
-- [ ] **Step 3: 实现 `shared/types.ts` 与 `shared/filename.ts`**
+- [x] **Step 2: Run** `npx vitest run shared/filename.test.ts`　Expected: FAIL（模块不存在）
+- [x] **Step 3: 实现 `shared/types.ts` 与 `shared/filename.ts`**
 
 保留名正则：`/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i`；非法字符替换后再去掉控制字符、修剪空白、去掉结尾的点。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: 共享类型与文件名清理`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: 共享类型与文件名清理`
 
 ---
 
@@ -223,7 +225,7 @@ export function remapTags(tags: string[], change: TreeChange): string[]
 
 所有操作都返回新树，不修改入参。错误信息（中文）：`INVALID_NAME`「标签名不能为空、不能超过 50 个字符，也不能包含 /」、`DUPLICATE_SIBLING`「同级下已有同名标签」、`NOT_FOUND`「标签不存在」、`MOVE_INTO_DESCENDANT`「不能把标签移到它自己的下级里」、`SAME_NODE`「合并的源标签和目标标签相同」、`HAS_CHILDREN`「该标签下还有子标签」。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -407,13 +409,13 @@ describe('不可变性', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run shared/tagTree.test.ts`　Expected: FAIL
-- [ ] **Step 3: 实现 `shared/tagTree.ts`**
+- [x] **Step 2: Run** `npx vitest run shared/tagTree.test.ts`　Expected: FAIL
+- [x] **Step 3: 实现 `shared/tagTree.ts`**
 
 要点：`mergeTag` 递归——源的每个子节点若在目标下有同名子节点则递归合并，否则整体移到目标下；记录 `mergedInto`（被并入的 id → 存活的 id）。`diffTrees`：两棵树都有的 id 路径变了才记一条；_before 有而 after 没有的 id，沿 `mergedInto` 链找到存活 id 取其新路径，找不到则记 `null`。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: 标签树模型`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: 标签树模型`
 
 ---
 
@@ -433,7 +435,7 @@ export function filterTexts(texts: TextRecord[], tagInfos: TagInfo[], filter: Fi
 
 计数规则：只统计树里存在的标签；文本的每个有效标签给自身记一次“直接”，给每一级祖先记一次“子树”。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -496,13 +498,13 @@ describe('filterTexts', () => {
 
 标题排序用 `localeCompare(other, 'zh-Hans-CN')`，按拼音：坏 huài → 没 méi → 搜 sōu → 写 xiě → 需 xū，所以期望是 `t5,t4,t3,t2,t1`，和默认的更新时间序不同，能区分两种排序。
 
-- [ ] **Step 2: Run**　Expected: FAIL
-- [ ] **Step 3: 实现 `shared/filter.ts`**
+- [x] **Step 2: Run**　Expected: FAIL
+- [x] **Step 3: 实现 `shared/filter.ts`**
 
 搜索词按空白拆分，每个词都必须是 `标题\n正文\n标签路径`（转小写）的子串。排序：`updated` / `created` 倒序（空值排最后），`title` 用 `localeCompare(other, 'zh-Hans-CN')`。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: 筛选、计数与排序`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: 筛选、计数与排序`
 
 ---
 
@@ -520,7 +522,7 @@ export function parseTextFile(content: string): ParsedTextFile
 export function serializeTextFile(meta: Record<string, unknown>, body: string): string
 ```
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -562,13 +564,13 @@ describe('serializeTextFile', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run server/test/frontmatter.test.ts`　Expected: FAIL
-- [ ] **Step 3: 实现**
+- [x] **Step 2: Run** `npx vitest run server/test/frontmatter.test.ts`　Expected: FAIL
+- [x] **Step 3: 实现**
 
 解析：去掉开头 BOM；首行（去掉行尾空白后）是 `---` 且后面存在一行独立的 `---` 才算有头部；头部 YAML 用 `yaml` 包解析，结果不是对象则按无头部处理。序列化：`'---\n' + YAML.stringify(meta, { lineWidth: 0 }) + '---\n' + body`。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: Markdown 头部解析与序列化`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: Markdown 头部解析与序列化`
 
 ---
 
@@ -604,7 +606,7 @@ export class LibraryService {
 
 `createLibrary` 返回 `{ id, name, path, createdAt }`；文件夹名取 `sanitizeFilename(name)`，重名追加序号。库文件夹里写入 `.gitattributes`（内容 `* -text`，防止日后用 Git 时换行符被改写）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import fs from 'node:fs';
@@ -717,8 +719,8 @@ describe('文本', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run server/test/libraryService.test.ts`　Expected: FAIL
-- [ ] **Step 3: 实现存储与服务**
+- [x] **Step 2: Run** `npx vitest run server/test/libraryService.test.ts`　Expected: FAIL
+- [x] **Step 3: 实现存储与服务**
 
 `registry.ts`：`readRegistry(dataRoot)` / `writeRegistry(dataRoot, libs)`，读写 `libraries.json`。`libraryDir.ts`：`initLibraryFolder(dir, meta)`（缺什么补什么）、`readTagTree(dir)` / `writeTagTree(dir, tags)`、`listTextFilenames(dir)`（只取 `texts/` 第一层的 `.md` 与 `.txt`，按名称排序）。
 
@@ -726,8 +728,8 @@ describe('文本', () => {
 
 `createTag` 在本任务里先实现为「写入 tags.yaml 并返回 `{ id, path }`」，Task 7 再接入快照。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: 库的登记与文本的增删改`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: 库的登记与文本的增删改`
 
 ---
 
@@ -751,7 +753,7 @@ deleteTag(id: string, tagId: string, cascade?: boolean): TagNode[]
 undo(id: string): boolean
 ```
 
-- [ ] **Step 1: 追加失败测试**
+- [x] **Step 1: 追加失败测试**
 
 ```ts
 describe('标签树操作', () => {
@@ -803,15 +805,15 @@ describe('标签树操作', () => {
 });
 ```
 
-- [ ] **Step 2: Run**　Expected: FAIL（`renameTag` 等不存在）
-- [ ] **Step 3: 实现 `history.ts` 与服务方法**
+- [x] **Step 2: Run**　Expected: FAIL（`renameTag` 等不存在）
+- [x] **Step 3: 实现 `history.ts` 与服务方法**
 
 `history.ts`：`SnapshotWriter(historyDir, label)`，`track(absFile)` 在文件首次被改动前把原内容复制进快照目录（不存在则记为 `create`），`commit()` 写 `manifest.json`，`rollback()` 恢复。`latestSnapshot(dir)` 读取最近一个未撤销的快照；`applySnapshot` 恢复后把清单标记为已撤销；`pruneHistory(dir, 20)` 只保留最近 20 个快照目录。
 
 服务流程：读旧树 → 调 `shared/tagTree` 得到新树与 `mergedInto` → `diffTrees` 得到路径映射 → 开快照并 `track` 将被改动的 `tags.yaml` 和文本文件 → 写 `tags.yaml` → 对每个受影响的文本文件用 `parseTextFile` / `serializeTextFile` 重写头部 → `commit`。任何一步抛错都 `rollback`。
 
-- [ ] **Step 4: Run**　Expected: 全部 PASS
-- [ ] **Step 5: Commit**　`feat: 标签树操作落盘、快照与撤销`
+- [x] **Step 4: Run**　Expected: 全部 PASS
+- [x] **Step 5: Commit**　`feat: 标签树操作落盘、快照与撤销`
 
 ---
 
@@ -829,7 +831,7 @@ importFiles(id: string, files: { name: string; data: Buffer }[]): { imported: nu
 importPaste(id: string, items: { title: string; body: string }[]): { imported: number }
 ```
 
-- [ ] **Step 1: 追加失败测试**
+- [x] **Step 1: 追加失败测试**
 
 ```ts
 describe('批量与导入', () => {
@@ -887,13 +889,13 @@ describe('批量与导入', () => {
 });
 ```
 
-- [ ] **Step 2: Run**　Expected: FAIL
-- [ ] **Step 3: 实现**
+- [x] **Step 2: Run**　Expected: FAIL
+- [x] **Step 3: 实现**
 
 批量操作开快照「批量操作」；`addTags` 与 `replace.to` 必须是树里存在的标签，否则 `TAG_NOT_FOUND`。`importFiles` 不给文件加头部（保持导入内容原样），文件名取 `sanitizeFilename(不含扩展名的原名) + '.md'`；`importPaste` 写入完整头部，`tags: []`。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: 批量操作与导入`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: 批量操作与导入`
 
 ---
 
@@ -911,7 +913,7 @@ export function buildApp(options: { dataRoot?: string; openBrowser?: boolean }):
 
 路由按规格第 8 节实现，前缀 `/api`。校验失败 400、找不到 404、冲突 409，响应体 `{ error: { code, message } }`。`GET /api/events` 是 SSE（`text/event-stream`），库内容变化时推送 `event: change`，数据为 `{"libraryId":"..."}`，每 25 秒发一次心跳注释。`GET/POST /api/settings` 读写数据根目录（保存在项目根的 `local-settings.json`）。`main.ts` 支持 `--port`、`--data <目录>`、`--open`、`--no-open`；有 `web/dist` 时托管静态资源。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import fs from 'node:fs';
@@ -939,7 +941,7 @@ describe('接口', () => {
     const text = (await post(`/api/libraries/${lib.id}/texts`, { title: 'a', body: '正文', tags: ['软件'] })).body;
     expect(text.tags).toEqual(['软件']);
     const renamed = await post(`/api/libraries/${lib.id}/tags/${tag.id}/rename`, { name: '技术' });
-    expect(renamed.body.map((t: { path: string }) => t.path)).toEqual(['技术']);
+    expect(renamed.body.tagInfos.map((t: { path: string }) => t.path)).toEqual(['技术']);
     const state = JSON.parse((await app.inject({ method: 'GET', url: `/api/libraries/${lib.id}` })).body);
     expect(state.texts[0].tags).toEqual(['技术']);
     expect(state.undo.label).toContain('重命名');
@@ -955,13 +957,13 @@ describe('接口', () => {
 });
 ```
 
-- [ ] **Step 2: Run**　Expected: FAIL
-- [ ] **Step 3: 实现 `app.ts`、`watcher.ts`、`settings.ts`、`picker.ts`、`main.ts`、`scripts/dev.mjs`、`启动.cmd`**
+- [x] **Step 2: Run**　Expected: FAIL
+- [x] **Step 3: 实现 `app.ts`、`watcher.ts`、`settings.ts`、`picker.ts`、`main.ts`、`scripts/dev.mjs`、`启动.cmd`**
 
 `picker.ts`：`pickFolder(): Promise<string | null>`，Windows 下执行 PowerShell 的 `FolderBrowserDialog`（`powershell -NoProfile -Sta -Command ...`），非 Windows 或失败时返回 `null`，由前端退回手填路径。
 
-- [ ] **Step 4: Run**　Expected: PASS
-- [ ] **Step 5: Commit**　`feat: 接口、变更通知与启动入口`
+- [x] **Step 4: Run**　Expected: PASS
+- [x] **Step 5: Commit**　`feat: 接口、变更通知与启动入口`
 
 ---
 
@@ -993,11 +995,11 @@ export function confirmDialog(options: { title: string; message?: string; danger
 `api.ts`：`api.get/post/patch/del(url, body?)`，非 2xx 时抛出带中文 `message` 的错误。
 
 **验收（浏览器）：**
-- [ ] 首页显示库卡片（名称、文本数、标签数）；可新建库、重命名、移除登记（移除前确认，说明不会删除文件）
-- [ ] 「打开文件夹」弹出系统文件夹选择框；取消时可手填路径
-- [ ] 点库卡片进入文本页；接口报错时界面出现中文提示
+- [x] 首页显示库卡片（名称、文本数、标签数）；可新建库、重命名、移除登记（移除前确认，说明不会删除文件）
+- [x] 「打开文件夹」弹出系统文件夹选择框；取消时可手填路径
+- [x] 点库卡片进入文本页；接口报错时界面出现中文提示
 
-- [ ] Commit　`feat: 前端基础与库页`
+- [x] Commit　`feat: 前端基础与库页`
 
 ---
 
@@ -1007,14 +1009,14 @@ export function confirmDialog(options: { title: string; message?: string; danger
 - Create: `web/src/views/TextView.vue`, `web/src/components/TagTree.vue`, `web/src/components/TextListItem.vue`
 
 **验收（浏览器）：**
-- [ ] 左栏标签树显示「名称（子树内文本数）」；点一个标签筛选，再点取消
-- [ ] 勾选多个标签时可在「且 / 或」间切换；「含子标签」开关生效
-- [ ] 搜索框输入多个词即时过滤
-- [ ] 「未分类」「待整理」入口分别列出对应文本
-- [ ] 每行有复制按钮，点击后只把正文写入剪贴板，按钮短暂变为「已复制」
-- [ ] 排序可在更新时间 / 创建时间 / 标题间切换
+- [x] 左栏标签树显示「名称（子树内文本数）」；点一个标签筛选，再点取消
+- [x] 勾选多个标签时可在「且 / 或」间切换；「含子标签」开关生效
+- [x] 搜索框输入多个词即时过滤
+- [x] 「未分类」「待整理」入口分别列出对应文本
+- [x] 每行有复制按钮，点击后只把正文写入剪贴板，按钮短暂变为「已复制」
+- [x] 排序可在更新时间 / 创建时间 / 标题间切换
 
-- [ ] Commit　`feat: 文本页`
+- [x] Commit　`feat: 文本页`
 
 ---
 
@@ -1024,12 +1026,12 @@ export function confirmDialog(options: { title: string; message?: string; danger
 - Create: `web/src/components/TextEditorDrawer.vue`, `web/src/components/TagPicker.vue`
 
 **验收（浏览器）：**
-- [ ] 新建：标题、正文、来源（可选）；没有标签时保存按钮不可用并提示「至少选择一个标签」
-- [ ] 标签选择器：勾选「软件」后展开它的子标签供勾选；取消勾选父级时子级保持已选（标签彼此独立）
-- [ ] 编辑已有文本：改标题后文件名跟着变；磁盘上的文件头部正确
-- [ ] 删除文本需确认
+- [x] 新建：标题、正文、来源（可选）；没有标签时保存按钮不可用并提示「至少选择一个标签」
+- [x] 标签选择器：勾选「软件」后展开它的子标签供勾选；取消勾选父级时子级保持已选（标签彼此独立）
+- [x] 编辑已有文本：改标题后文件名跟着变；磁盘上的文件头部正确
+- [x] 删除文本需确认
 
-- [ ] Commit　`feat: 编辑抽屉与标签选择器`
+- [x] Commit　`feat: 编辑抽屉与标签选择器`
 
 ---
 
@@ -1039,12 +1041,12 @@ export function confirmDialog(options: { title: string; message?: string; danger
 - Create: `web/src/views/TagManagerView.vue`
 
 **验收（浏览器）：**
-- [ ] 树形展示；新建标签必须选上级或「顶层」
-- [ ] 重命名、移动、合并、删除均有确认；合并与删除显示受影响文本数；有子标签的删除需勾选「连同子标签」
-- [ ] 每个操作后顶部出现「撤销上一步：<操作名>」，点击后文件恢复
-- [ ] 「待整理」里的失效标签可一键补建或移除
+- [x] 树形展示；新建标签必须选上级或「顶层」
+- [x] 重命名、移动、合并、删除均有确认；合并与删除显示受影响文本数；有子标签的删除需勾选「连同子标签」
+- [x] 每个操作后顶部出现「撤销上一步：<操作名>」，点击后文件恢复
+- [x] 「待整理」里的失效标签可一键补建或移除
 
-- [ ] Commit　`feat: 标签管理页`
+- [x] Commit　`feat: 标签管理页`
 
 ---
 
@@ -1054,12 +1056,12 @@ export function confirmDialog(options: { title: string; message?: string; danger
 - Create: `web/src/components/BatchBar.vue`, `web/src/components/ImportDialog.vue`
 
 **验收（浏览器）：**
-- [ ] 列表多选后出现批量栏：加标签、去标签、替换、删除
-- [ ] 导入对话框：可选多个文件或整个文件夹（`webkitdirectory`），导入后出现在「未分类」
-- [ ] 连续粘贴多段文本导入
-- [ ] 用外部编辑器修改 `texts/` 里的文件后，界面自动刷新
+- [x] 列表多选后出现批量栏：加标签、去标签、替换、删除
+- [x] 导入对话框：可选多个文件或整个文件夹（`webkitdirectory`），导入后出现在「未分类」
+- [x] 连续粘贴多段文本导入
+- [x] 用外部编辑器修改 `texts/` 里的文件后，界面自动刷新
 
-- [ ] Commit　`feat: 批量操作与导入`
+- [x] Commit　`feat: 批量操作与导入`
 
 ---
 
@@ -1069,10 +1071,41 @@ export function confirmDialog(options: { title: string; message?: string; danger
 - Create: `README.md`
 - Test: 手工走查（浏览器自动化）
 
-- [ ] **Step 1: 写 README**：用途、启动方式（`启动.cmd` / `npm start` / `npm run dev`）、数据存放位置、文件格式、如何用 Git 给库做版本管理（库文件夹里已自带 `.gitattributes`）。
-- [ ] **Step 2: 全量验证**
+- [x] **Step 1: 写 README**：用途、启动方式（`启动.cmd` / `npm start` / `npm run dev`）、数据存放位置、文件格式、如何用 Git 给库做版本管理（库文件夹里已自带 `.gitattributes`）。
+- [x] **Step 2: 全量验证**
 
 Run: `npm test && npm run typecheck && npm run build`　Expected: 全部通过
 
-- [ ] **Step 3: 浏览器走查**：按规格第 11 节的端到端顺序走一遍；每个标签树操作后用 `git diff --no-index` 或读文件比对，确认正文逐字节不变；外部编辑文件后界面自动刷新。
-- [ ] **Step 4: Commit**　`docs: README`
+- [x] **Step 3: 浏览器走查**：按规格第 11 节的端到端顺序走一遍；每个标签树操作后用 `git diff --no-index` 或读文件比对，确认正文逐字节不变；外部编辑文件后界面自动刷新。
+- [x] **Step 4: Commit**　`docs: README`
+
+---
+
+## 实际完成情况（2026-12-13）
+
+15 个任务全部完成，提交在分支 `feat/mvp`。`npm test` 15 个文件 140 个测试通过，`npm run typecheck`、`npm run build` 通过。除了各任务列出的验收，还用构建产物经「启动.cmd」在空数据目录上按规格第 11 节的顺序完整走了一遍。
+
+### 与计划的差异
+
+- 计划里的 `TagTree.vue` 实际拆成 `TagTreeNode.vue`（递归的树节点）和 `TagChip.vue`（标签芯片）；另加了通用的 `ModalDialog.vue`。
+- 界面背后的纯逻辑抽成可单测的模块 `web/src/lib/editor.ts`、`tagAdmin.ts`、`batch.ts`、`keys.ts`，组件本身不做单测，靠浏览器验收。
+- `启动.cmd` 只保留纯 ASCII 的外壳，实际逻辑在 `scripts/start.mjs`，并且每次启动都重新构建。原因见下。
+
+### 验收过程中发现并修复的问题
+
+| 提交 | 问题 |
+|---|---|
+| `ef5db75` | 项目根目录算高了一层，正式运行时首页找不到构建产物 |
+| `f979b01` | 「待整理」里的文本在编辑器里改正文时必然保存失败（失效标签随 `tags` 一起提交被拒）；新建/编辑接口返回的 `invalidTags` 恒为全部标签 |
+| `70aa3d3` | 把标签合并到它自己的下级，会让整棵子树（含目标）一起消失 |
+| `da6ff40` | 一条文本同时挂了上级和下级标签时，上级的「子树内文本数」被重复累加，与点进去的条数对不上 |
+| `193e08b` | 删除文本后再撤销更早的操作，会把已删除的文本恢复回来 |
+| `97b6022`、`346e4e8` | 编辑抽屉的快捷键监听没判断抽屉是否打开：会截走别处对话框的 Esc，Ctrl+Enter 甚至会把已放弃的草稿存进文件；回车提交与 Esc 没避开输入法组字，中文选词时会误提交；浮层层级原先靠挂载顺序 |
+| `14a75ad` | 把一个直接放着文本文件的普通文件夹打开成库，看到的是空库（只到 `texts/` 子目录里找文本），与“已有文件不会被移动”的承诺不符。现在文本目录是库的属性 `textsDir`，这种文件夹本身就是文本目录 |
+
+### 开发时踩到的环境问题
+
+- 本机的 Vite 开发服务器会漏掉“同一文件一秒内的第二次写入”，浏览器跑的是半新半旧的模块。自动化验收前要对改过的文件 `touch` 一下。
+- `cmd.exe` 在代码页 65001 下读取含中文的批处理文件会错行，所以 `启动.cmd` 不能放中文。
+- 根目录的 `vitest.config.ts` 原先没有 `@shared` 别名，前端纯逻辑模块一旦在运行时（而不只是类型）引用共享代码，测试就解析失败；已补上。
+- 「打开文件夹」会先弹出系统的文件夹选择框，浏览器自动化操作不了它，也只能在取消后手填路径。自动化验收时改为直接调用手填路径提交的接口（`POST /api/libraries/open`），再到界面上检查结果。
