@@ -5,6 +5,7 @@ export type TagTreeErrorCode =
   | 'DUPLICATE_SIBLING'
   | 'NOT_FOUND'
   | 'MOVE_INTO_DESCENDANT'
+  | 'MERGE_INTO_DESCENDANT'
   | 'SAME_NODE'
   | 'HAS_CHILDREN';
 
@@ -13,6 +14,7 @@ const MESSAGES: Record<TagTreeErrorCode, string> = {
   DUPLICATE_SIBLING: '同级下已有同名标签',
   NOT_FOUND: '标签不存在',
   MOVE_INTO_DESCENDANT: '不能把标签移到它自己的下级里',
+  MERGE_INTO_DESCENDANT: '不能把标签合并到它自己的下级里',
   SAME_NODE: '合并的源标签和目标标签相同',
   HAS_CHILDREN: '该标签下还有子标签',
 };
@@ -165,6 +167,8 @@ export function mergeTag(
   if (sourceId === targetId) throw new TagTreeError('SAME_NODE');
   nodeById(tags, sourceId);
   nodeById(tags, targetId);
+  // 目标在源的下级里时，移除源标签会连同目标（以及刚并进去的子标签）一起删掉
+  if (isDescendant(tags, sourceId, targetId)) throw new TagTreeError('MERGE_INTO_DESCENDANT');
 
   const next: TagNode[] = structuredClone(tags);
   const mergedInto = new Map<string, string>();

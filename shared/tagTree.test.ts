@@ -144,6 +144,11 @@ describe('mergeTag', () => {
     expect(codeOf(() => mergeTag(fixture(), 'nope', 'web'))).toBe('NOT_FOUND');
     expect(codeOf(() => mergeTag(fixture(), 'web', 'nope'))).toBe('NOT_FOUND');
   });
+
+  it('不能合并到自己的下级里：否则移除源标签时会连同目标一起删掉', () => {
+    expect(codeOf(() => mergeTag(fixture(), 'soft', 'dev'))).toBe('MERGE_INTO_DESCENDANT');
+    expect(codeOf(() => mergeTag(fixture(), 'soft', 'early'))).toBe('MERGE_INTO_DESCENDANT');
+  });
 });
 
 describe('deleteTag', () => {
