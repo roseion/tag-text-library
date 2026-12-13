@@ -286,7 +286,7 @@ export class LibraryService {
     const file = uniqueFilename(`${sanitizeFilename(title)}.md`, listTextFilenames(library.path));
     this.writeTextFile(library, file, meta, body);
     this.notify(library.id);
-    return toRecord(file, meta, body, new Set(), new Set());
+    return this.saved(library, file);
   }
 
   updateText(id: string, key: string, patch: Partial<TextInput>): TextRecord {
@@ -294,7 +294,7 @@ export class LibraryService {
     const record = this.findRecord(library, key);
     const title = patch.title !== undefined ? requireTitle(patch.title) : record.title;
     const body = typeof patch.body === 'string' ? patch.body : record.body;
-    const tags = patch.tags !== undefined ? this.requireTags(library, patch.tags) : record.tags;
+    const tags = patch.tags !== undefined ? this.requireTags(library, patch.tags, record) : record.tags;
     const source = patch.source !== undefined ? asTrimmed(patch.source) || null : record.source;
     const meta = buildMeta({
       id: record.id ?? newTextId(),
@@ -312,7 +312,7 @@ export class LibraryService {
     this.writeTextFile(library, file, meta, body);
     if (file !== record.file) fs.rmSync(path.join(library.path, TEXTS_DIR, record.file), { force: true });
     this.notify(library.id);
-    return toRecord(file, meta, body, new Set(), new Set());
+    return this.saved(library, file);
   }
 
   deleteText(id: string, key: string): void {
@@ -458,11 +458,24 @@ export class LibraryService {
     return record;
   }
 
-  /** 应用内保存必须至少有一个标签，且每个标签都要在树里存在。 */
-  private requireTags(library: LibraryMeta, tags: unknown): string[] {
+  /**
+   * 应用内保存必须至少有一个标签，标签要在树里存在。唯一的例外是文本上原有的失效标签：
+   * 那是「待整理」的事，不该卡住改正文，也不该在保存时悄悄丢掉。
+   */
+  private requireTags(library: LibraryMeta, tags: unknown, current?: TextRecord): string[] {
     const list = Array.isArray(tags) ? tags.map(asTrimmed).filter(Boolean) : [];
     if (list.length === 0) throw new AppError('TAG_REQUIRED', '至少选择一个标签');
-    return requireKnownTags(this.knownTagPaths(library), list);
+    const known = this.knownTagPaths(library);
+    const missing = list.find((tag) => !known.has(tag) && !current?.tags.includes(tag));
+    if (missing !== undefined) throw new AppError('TAG_NOT_FOUND', `有标签不存在：${missing}`);
+    return [...new Set(list)];
+  }
+
+  /** 写完后从磁盘读回：返回的就是文件里实际存着的内容。 */
+  private saved(library: LibraryMeta, file: string): TextRecord {
+    const record = this.scan(library).texts.find((text) => text.file === file);
+    if (!record) throw new Error(`文本写入后读不到：${file}`);
+    return record;
   }
 
   private knownTagPaths(library: LibraryMeta): Set<string> {

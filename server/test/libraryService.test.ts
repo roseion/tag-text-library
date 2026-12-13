@@ -117,6 +117,22 @@ describe('文本', () => {
     expect(codeOf(() => svc.updateText(lib.id, rec.key, { tags: [] }))).toBe('TAG_REQUIRED');
   });
 
+  it('编辑时原有的失效标签原样保留，但不能新加失效标签', () => {
+    const lib = setup();
+    const rec = svc.createText(lib.id, { title: 'a', body: '旧', tags: ['软件'] });
+    // 外部改动让文本引用了一个树里没有的标签
+    fs.writeFileSync(path.join(lib.path, 'texts', 'a.md'), `---\nid: ${rec.id}\ntitle: a\ntags:\n  - 软件\n  - 旧标签\n---\n旧`);
+    const next = svc.updateText(lib.id, rec.key, { body: '新' });
+    expect(next.body).toBe('新');
+    expect(next.tags).toEqual(['软件', '旧标签']);
+    expect(next.invalidTags).toEqual(['旧标签']);
+    expect(codeOf(() => svc.updateText(lib.id, rec.key, { tags: ['软件', '另一个不存在'] }))).toBe('TAG_NOT_FOUND');
+    // 在编辑器里去掉失效标签后，文本离开待整理
+    const fixed = svc.updateText(lib.id, rec.key, { tags: ['软件'] });
+    expect(fixed.tags).toEqual(['软件']);
+    expect(fixed.invalidTags).toEqual([]);
+  });
+
   it('删除文本是移入 .trash', () => {
     const lib = setup();
     const rec = svc.createText(lib.id, { title: '标题', body: '', tags: ['软件'] });
