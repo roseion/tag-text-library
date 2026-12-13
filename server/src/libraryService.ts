@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildTagInfos } from '../../shared/filter.ts';
 import { sanitizeFilename, uniqueFilename } from '../../shared/filename.ts';
-import { createTag, flattenTags, tagPathMap, TagTreeError } from '../../shared/tagTree.ts';
+import * as tree from '../../shared/tagTree.ts';
 import type {
   LibraryMeta,
   LibraryState,
@@ -15,11 +15,13 @@ import { AppError } from './errors.ts';
 import { newLibraryId, newTagId, newTextId } from './ids.ts';
 import { parseTextFile, serializeTextFile } from './storage/frontmatter.ts';
 import { writeTextAtomic } from './storage/fs.ts';
+import { applySnapshot, loadLatestSnapshot, SnapshotWriter } from './storage/history.ts';
 import {
   initLibraryFolder,
   listTextFilenames,
   readLibraryFile,
   readTagTree,
+  TAGS_FILE,
   TEXTS_DIR,
   TRASH_DIR,
   writeLibraryFile,
@@ -31,7 +33,7 @@ type ChangeListener = (libraryId: string) => void;
 
 /** 把领域层的错误翻译成带中文说明的业务错误。 */
 const toAppError = (error: unknown): unknown =>
-  error instanceof TagTreeError ? new AppError(error.code, error.message) : error;
+  error instanceof tree.TagTreeError ? new AppError(error.code, error.message) : error;
 
 const asTrimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
@@ -107,7 +109,7 @@ export class LibraryService {
     return readRegistry(this.dataRoot).map((library) => {
       if (!fs.existsSync(library.path)) return { ...library, textCount: 0, tagCount: 0 };
       const { tags, texts } = this.scan(library);
-      return { ...library, textCount: texts.length, tagCount: flattenTags(tags).length };
+      return { ...library, textCount: texts.length, tagCount: tree.flattenTags(tags).length };
     });
   }
 
@@ -163,23 +165,102 @@ export class LibraryService {
   getState(id: string): LibraryState {
     const library = this.meta(id);
     const { tags, texts } = this.scan(library);
-    return { library, tags, tagInfos: buildTagInfos(tags, texts), texts, undo: null };
+    const snapshot = loadLatestSnapshot(library.path);
+    return {
+      library,
+      tags,
+      tagInfos: buildTagInfos(tags, texts),
+      texts,
+      undo: snapshot ? { label: snapshot.label, createdAt: snapshot.createdAt } : null,
+    };
   }
 
   // ---------- 标签 ----------
 
   createTag(id: string, input: { parentId: string | null; name: string }): { id: string; path: string } {
-    const library = this.meta(id);
     let createdId = '';
-    let next: TagNode[];
+    const next = this.changeTree(id, '新建标签', (before) => {
+      const after = tree.createTag(before, input, () => (createdId = newTagId()));
+      return { after };
+    });
+    return { id: createdId, path: tree.tagPathMap(next).get(createdId)! };
+  }
+
+  /** 按路径补建缺失的标签层级。 */
+  ensureTags(id: string, paths: string[]): TagNode[] {
+    const list = Array.isArray(paths) ? paths.map(asTrimmed).filter(Boolean) : [];
+    return this.changeTree(id, '补建标签', (before) => ({ after: tree.ensureTagPaths(before, list, newTagId) }));
+  }
+
+  renameTag(id: string, tagId: string, name: string): TagNode[] {
+    return this.changeTree(id, '重命名标签', (before) => ({ after: tree.renameTag(before, tagId, name) }));
+  }
+
+  moveTag(id: string, tagId: string, newParentId: string | null): TagNode[] {
+    return this.changeTree(id, '移动标签', (before) => ({ after: tree.moveTag(before, tagId, newParentId) }));
+  }
+
+  mergeTag(id: string, sourceId: string, targetId: string): TagNode[] {
+    return this.changeTree(id, '合并标签', (before) => {
+      const { tags, mergedInto } = tree.mergeTag(before, sourceId, targetId);
+      return { after: tags, mergedInto };
+    });
+  }
+
+  deleteTag(id: string, tagId: string, cascade = false): TagNode[] {
+    return this.changeTree(id, '删除标签', (before) => ({ after: tree.deleteTag(before, tagId, cascade) }));
+  }
+
+  /** 撤销最近一次可撤销的操作。 */
+  undo(id: string): boolean {
+    const library = this.meta(id);
+    const snapshot = loadLatestSnapshot(library.path);
+    if (!snapshot) return false;
+    applySnapshot(library.path, snapshot);
+    this.notify(library.id);
+    return true;
+  }
+
+  /**
+   * 标签树操作的统一流程：算出新树与路径映射 → 快照将要改动的文件 → 写 tags.yaml →
+   * 只重写受影响文本文件头部的那几行标签。正文原样读出、原样写回，任何一步出错都整体回滚。
+   */
+  private changeTree(
+    id: string,
+    label: string,
+    mutate: (before: TagNode[]) => { after: TagNode[]; mergedInto?: Map<string, string> },
+  ): TagNode[] {
+    const library = this.meta(id);
+    const before = readTagTree(library.path);
+    let plan: { after: TagNode[]; mergedInto?: Map<string, string> };
     try {
-      next = createTag(readTagTree(library.path), input, () => (createdId = newTagId()));
+      plan = mutate(before);
     } catch (error) {
       throw toAppError(error);
     }
-    writeTagTree(library.path, next);
+    const change = tree.diffTrees(before, plan.after, plan.mergedInto);
+    const affected = this.scan(library).texts.filter((text) => text.tags.some((tag) => change.changes.has(tag)));
+
+    const snapshot = new SnapshotWriter(library.path, label);
+    try {
+      snapshot.track(path.join(library.path, TAGS_FILE));
+      const files = affected.map((text) => {
+        const file = path.join(library.path, TEXTS_DIR, text.file);
+        snapshot.track(file);
+        return { file, text };
+      });
+      writeTagTree(library.path, plan.after);
+      for (const { file, text } of files) {
+        const { meta, body } = parseTextFile(fs.readFileSync(file, 'utf8'));
+        writeTextAtomic(file, serializeTextFile({ ...meta, tags: tree.remapTags(text.tags, change) }, body));
+      }
+      snapshot.commit();
+    } catch (error) {
+      snapshot.rollback();
+      throw error;
+    }
     this.notify(library.id);
-    return { id: createdId, path: tagPathMap(next).get(createdId)! };
+    return plan.after;
   }
 
   // ---------- 文本 ----------
@@ -245,7 +326,7 @@ export class LibraryService {
   /** 读取库文件夹里的标签树和全部文本。 */
   private scan(library: LibraryMeta): { tags: TagNode[]; texts: TextRecord[] } {
     const tags = readTagTree(library.path);
-    const validPaths = new Set(tagPathMap(tags).values());
+    const validPaths = new Set(tree.tagPathMap(tags).values());
     const seenIds = new Set<string>();
     const texts = listTextFilenames(library.path).map((file) => {
       const { meta, body } = parseTextFile(fs.readFileSync(path.join(library.path, TEXTS_DIR, file), 'utf8'));
@@ -264,7 +345,7 @@ export class LibraryService {
   private requireTags(library: LibraryMeta, tags: unknown): string[] {
     const list = [...new Set(Array.isArray(tags) ? tags.map(asTrimmed).filter(Boolean) : [])];
     if (list.length === 0) throw new AppError('TAG_REQUIRED', '至少选择一个标签');
-    const known = new Set(tagPathMap(readTagTree(library.path)).values());
+    const known = new Set(tree.tagPathMap(readTagTree(library.path)).values());
     const missing = list.find((tag) => !known.has(tag));
     if (missing !== undefined) throw new AppError('TAG_NOT_FOUND', `有标签不存在：${missing}`);
     return list;

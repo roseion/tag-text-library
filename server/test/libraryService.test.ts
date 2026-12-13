@@ -125,3 +125,81 @@ describe('文本', () => {
     expect(fs.readdirSync(path.join(lib.path, '.trash'))[0].endsWith('标题.md')).toBe(true);
   });
 });
+
+describe('标签树操作', () => {
+  const setup = () => {
+    const lib = svc.createLibrary('库');
+    svc.createTag(lib.id, { parentId: null, name: '软件' });
+    const dev = svc.createTag(lib.id, { parentId: svc.getState(lib.id).tagInfos[0].id, name: '软件开发' });
+    const rec = svc.createText(lib.id, { title: '文本', body: '正文第一行\r\n第二行', tags: ['软件/软件开发'] });
+    return { lib, dev, rec, file: path.join(lib.path, 'texts', rec.file) };
+  };
+  const idOf = (libId: string, tagPath: string) =>
+    svc.getState(libId).tagInfos.find((t) => t.path === tagPath)!.id;
+
+  it('重命名：只改文件头部的标签行，正文逐字节不变', () => {
+    const { lib, file } = setup();
+    const before = read(file);
+    svc.renameTag(lib.id, idOf(lib.id, '软件'), '技术');
+    expect(read(file)).toBe(before.replace('  - 软件/软件开发', '  - 技术/软件开发'));
+  });
+
+  it('同级重名时拒绝重命名', () => {
+    const { lib } = setup();
+    svc.createTag(lib.id, { parentId: null, name: '技术' });
+    expect(codeOf(() => svc.renameTag(lib.id, idOf(lib.id, '软件'), '技术'))).toBe('DUPLICATE_SIBLING');
+  });
+
+  it('移动与合并后文本改挂新路径，重复的标签去掉', () => {
+    const { lib, dev } = setup();
+    const tech = svc.createTag(lib.id, { parentId: null, name: '技术' }).id;
+    svc.moveTag(lib.id, dev.id, tech);
+    expect(svc.getState(lib.id).texts[0].tags).toEqual(['技术/软件开发']);
+    const rd = svc.createTag(lib.id, { parentId: tech, name: '研发' }).path;
+    svc.createText(lib.id, { title: '两个标签', body: '', tags: [rd, '技术/软件开发'] });
+    svc.mergeTag(lib.id, idOf(lib.id, rd), dev.id);
+    const state = svc.getState(lib.id);
+    expect(state.tagInfos.map((t) => t.path)).toEqual(['软件', '技术', '技术/软件开发']);
+    expect(Object.fromEntries(state.texts.map((t) => [t.title, t.tags]))).toEqual({
+      文本: ['技术/软件开发'],
+      两个标签: ['技术/软件开发'],
+    });
+  });
+
+  it('不能把标签移到自己的下级里', () => {
+    const { lib } = setup();
+    expect(codeOf(() => svc.moveTag(lib.id, idOf(lib.id, '软件'), idOf(lib.id, '软件/软件开发')))).toBe('MOVE_INTO_DESCENDANT');
+  });
+
+  it('删除标签后文本进入未分类；有子标签时必须显式级联', () => {
+    const { lib, file } = setup();
+    expect(codeOf(() => svc.deleteTag(lib.id, idOf(lib.id, '软件')))).toBe('HAS_CHILDREN');
+    const before = read(file);
+    svc.deleteTag(lib.id, idOf(lib.id, '软件'), true);
+    expect(svc.getState(lib.id).texts[0].tags).toEqual([]);
+    expect(read(file)).toBe(before.replace('tags:\n  - 软件/软件开发', 'tags: []'));
+  });
+
+  it('每次操作后可一步撤销，文件恢复为操作前的内容', () => {
+    const { lib, file } = setup();
+    const beforeFile = read(file);
+    const beforeTags = read(lib.path, 'tags.yaml');
+    svc.renameTag(lib.id, idOf(lib.id, '软件'), '技术');
+    expect(svc.getState(lib.id).undo?.label).toContain('重命名');
+    expect(svc.undo(lib.id)).toBe(true);
+    expect(read(file)).toBe(beforeFile);
+    expect(read(lib.path, 'tags.yaml')).toBe(beforeTags);
+    expect(svc.getState(lib.id).undo).toBeNull();
+    expect(svc.undo(lib.id)).toBe(false);
+  });
+
+  it('撤销批量改动能把被改动的多个文件一起恢复', () => {
+    const { lib, file } = setup();
+    svc.createText(lib.id, { title: '另一条', body: '', tags: ['软件'] });
+    const other = path.join(lib.path, 'texts', '另一条.md');
+    const before = [read(file), read(other)];
+    svc.renameTag(lib.id, idOf(lib.id, '软件'), '技术');
+    svc.undo(lib.id);
+    expect([read(file), read(other)]).toEqual(before);
+  });
+});
