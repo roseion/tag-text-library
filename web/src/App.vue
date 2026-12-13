@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import ImportDialog from './components/ImportDialog.vue';
 import ModalDialog from './components/ModalDialog.vue';
 import ToastHost from './components/ToastHost.vue';
 import LibraryListView from './views/LibraryListView.vue';
@@ -81,6 +82,7 @@ async function submitRename(): Promise<void> {
     </ModalDialog>
 
     <TextEditorDrawer />
+    <ImportDialog />
     <ConfirmDialog />
     <ToastHost />
   </div>

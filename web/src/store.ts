@@ -193,6 +193,17 @@ export function toggleTag(id: string, additive = false): void {
   updateFilter({ tagIds: next, special: 'none' });
 }
 
+// ---------- 多选与批量操作 ----------
+
+/** 选中当前列表里的全部文本（受筛选影响，不在列表里的不动）。 */
+export function selectAllVisible(): void {
+  store.selection = visibleTexts.value.map((text) => text.key);
+}
+
+export function clearSelection(): void {
+  store.selection = [];
+}
+
 // ---------- 编辑器 ----------
 
 const pickDraft = (draft: EditorDraft): EditorDraft => ({

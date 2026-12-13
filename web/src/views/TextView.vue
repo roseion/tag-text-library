@@ -3,10 +3,21 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { FilterMode, SortKey, SpecialView, TextRecord } from '@shared/types.ts';
 import TagChip from '../components/TagChip.vue';
 import TagTreeNode from '../components/TagTreeNode.vue';
+import BatchBar from '../components/BatchBar.vue';
 import { copyText } from '../lib/clipboard.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { hueForPath, swatch } from '../lib/tagColor.ts';
-import { allTexts, openEdit, store, tagInfos, toast, updateFilter, visibleTexts } from '../store.ts';
+import {
+  allTexts,
+  clearSelection,
+  openEdit,
+  selectAllVisible,
+  store,
+  tagInfos,
+  toast,
+  updateFilter,
+  visibleTexts,
+} from '../store.ts';
 
 const searchEl = ref<HTMLInputElement | null>(null);
 const copiedKey = ref('');
@@ -71,6 +82,7 @@ function clearFilters(): void {
 }
 
 const isSelected = (key: string): boolean => store.selection.includes(key);
+const allVisibleSelected = computed(() => visibleTexts.value.every((text) => store.selection.includes(text.key)));
 
 function toggleSelected(key: string, checked: boolean): void {
   store.selection = checked ? [...store.selection, key] : store.selection.filter((item) => item !== key);
@@ -169,6 +181,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           （共 <span class="num">{{ counts.all }}</span> 条）
           <button type="button" class="link" @click="clearFilters">清除筛选</button>
         </template>
+        <button v-if="visibleTexts.length && allVisibleSelected" type="button" class="link" @click="clearSelection">
+          取消全选
+        </button>
+        <button v-else-if="visibleTexts.length" type="button" class="link" @click="selectAllVisible">全选</button>
       </p>
 
       <ul v-if="visibleTexts.length" class="list">
@@ -215,6 +231,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         <span v-else>换个搜索词，或者放宽标签条件。</span>
         <button v-if="isFiltering" type="button" class="btn" @click="clearFilters">清除筛选</button>
       </div>
+
+      <BatchBar />
     </section>
   </div>
 </template>
