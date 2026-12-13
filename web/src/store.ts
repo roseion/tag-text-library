@@ -136,6 +136,24 @@ export async function setView(view: View): Promise<void> {
   store.view = view;
 }
 
+export async function renameCurrentLibrary(name: string): Promise<void> {
+  if (!store.state) return;
+  store.state.library = await api.renameLibrary(store.state.library.id, name);
+  toast('ok', '已重命名');
+}
+
+/** 撤销最近一次标签或批量操作。 */
+export async function undoLast(): Promise<void> {
+  if (!store.state) return;
+  try {
+    const { undone } = await api.undo(store.state.library.id);
+    await refreshState();
+    toast('ok', undone ? '已撤销' : '没有可撤销的操作');
+  } catch (error) {
+    toast('error', describeError(error));
+  }
+}
+
 /** 启动时回到上次打开的库。 */
 export async function boot(): Promise<void> {
   try {

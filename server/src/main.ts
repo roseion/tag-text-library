@@ -17,7 +17,8 @@ function parseArgs(argv: string[]): Record<string, string | boolean> {
 
 const args = parseArgs(process.argv.slice(2));
 const preferredPort = Number(args.port ?? process.env.TAGLIB_PORT ?? DEFAULT_PORT);
-const dataRoot = typeof args.data === 'string' ? args.data : undefined;
+// 数据目录也可以用环境变量 TAGLIB_DATA 指定，方便开发时与真实数据分开
+const dataRoot = typeof args.data === 'string' ? args.data : (process.env.TAGLIB_DATA || undefined);
 
 const app = await buildApp(dataRoot ? { dataRoot } : {});
 let address = '';
