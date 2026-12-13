@@ -1,0 +1,17 @@
+node_modules/
+dist/
+
+# 本地数据：库文件夹默认放在 data/ 下，不随代码仓库提交。
+# 想用 Git 给某个库做版本管理，可以在该库的文件夹里单独 git init。
+data/
+
+# 库内部的运行时目录
+.trash/
+.history/
+
+*.log
+.DS_Store
+Thumbs.db
+
+# ZCode 工作区本地配置
+.zcode/
