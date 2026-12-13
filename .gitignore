@@ -1,6 +1,9 @@
 node_modules/
 dist/
 
+# 本地设置（数据根目录的位置）
+local-settings.json
+
 # 本地数据：库文件夹默认放在 data/ 下，不随代码仓库提交。
 # 想用 Git 给某个库做版本管理，可以在该库的文件夹里单独 git init。
 data/

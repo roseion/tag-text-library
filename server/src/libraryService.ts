@@ -100,6 +100,7 @@ export class LibraryService {
     };
   }
 
+  /** libraryId 为 '*' 表示库列表本身变了（新建、打开、重命名、移除）。 */
   private notify(libraryId: string): void {
     for (const listener of this.listeners) listener(libraryId);
   }
@@ -114,6 +115,11 @@ export class LibraryService {
     });
   }
 
+  /** 只读登记表，不扫描文件。给文件监听同步范围用。 */
+  metas(): LibraryMeta[] {
+    return readRegistry(this.dataRoot);
+  }
+
   createLibrary(name: string): LibraryMeta {
     const folder = uniqueFilename(sanitizeFilename(name), fs.existsSync(this.dataRoot) ? fs.readdirSync(this.dataRoot) : []);
     const meta: LibraryMeta = {
@@ -124,6 +130,7 @@ export class LibraryService {
     };
     initLibraryFolder(meta.path, meta);
     this.saveRegistry([...readRegistry(this.dataRoot), meta]);
+    this.notify('*');
     return meta;
   }
 
@@ -145,6 +152,7 @@ export class LibraryService {
     };
     initLibraryFolder(target, meta);
     this.saveRegistry([...libraries, meta]);
+    this.notify('*');
     return meta;
   }
 
@@ -155,12 +163,14 @@ export class LibraryService {
     const next = { ...library, name: clean };
     this.saveRegistry(readRegistry(this.dataRoot).map((item) => (item.id === id ? next : item)));
     writeLibraryFile(library.path, next);
+    this.notify('*');
     return next;
   }
 
   removeLibrary(id: string): void {
     this.meta(id);
     this.saveRegistry(readRegistry(this.dataRoot).filter((item) => item.id !== id));
+    this.notify('*');
   }
 
   getState(id: string): LibraryState {
