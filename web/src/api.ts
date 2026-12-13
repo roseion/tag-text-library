@@ -73,7 +73,7 @@ export const mergeTag = (id: string, tagId: string, targetId: string): Promise<L
 export const deleteTag = (id: string, tagId: string, cascade: boolean): Promise<LibraryState> =>
   post(`${libraryUrl(id)}/tags/${tagId}/delete`, { cascade });
 
-export function importFiles(id: string, files: File[]): Promise<{ imported: number }> {
+export async function importFiles(id: string, files: File[]): Promise<{ imported: number }> {
   const form = new FormData();
   for (const file of files) form.append('files', file, file.name);
   return read(await fetch(`${libraryUrl(id)}/import/files`, { method: 'POST', body: form }));
