@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "标签文本库：以「库」为顶层，每个库一棵独立标签树，文本挂多标签、按标签筛选、一键原样复制。",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=20"

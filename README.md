@@ -135,3 +135,7 @@ git commit -m "导入已有的文本"
 - `npm run build`：构建前端到 `dist/web/`
 
 技术栈：Node.js + TypeScript + Fastify（本地接口与文件变更通知），Vue 3 + Vite（界面），没有数据库。`shared/` 里是前后端共用的标签树、筛选和文件名逻辑。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
