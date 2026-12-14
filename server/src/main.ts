@@ -36,7 +36,8 @@ if (!address) {
 }
 
 console.log(`标签文本库已启动：${address}`);
-console.log('保持这个窗口开着；按 Ctrl+C 停止。');
 
 const openBrowser = args.open === true || (args.open !== false && process.env.TAGLIB_NO_OPEN !== '1');
+// 提示跟着实际情况走：由启动器托管时不会弹浏览器，也没有可以关掉的窗口
+console.log(openBrowser ? '浏览器会自动打开。保持这个窗口开着；按 Ctrl+C 停止。' : '不会自动打开浏览器，需要时请打开上面的地址。');
 if (openBrowser && process.platform === 'win32') exec(`start "" "${address}"`);

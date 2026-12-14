@@ -28,7 +28,8 @@ if (!existsSync(path.join(root, 'node_modules'))) {
 console.log('正在准备界面……');
 if (run(['run', 'build']).status !== 0) fail('构建失败。请查看上面的错误信息。');
 
-console.log('正在启动，浏览器会自动打开。关闭这个窗口即退出程序。');
+// 是否打开浏览器由服务启动时决定，相关的提示也由它打印
+console.log('正在启动……');
 const tsx = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const server = spawnSync(process.execPath, [tsx, 'server/src/main.ts', ...process.argv.slice(2)], { cwd: root, stdio: 'inherit' });
 // 被 Ctrl+C 结束时 status 为 null，这是正常退出，不需要让窗口停住
