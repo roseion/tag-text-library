@@ -47,4 +47,13 @@ describe('serializeTextFile', () => {
       expect(parseTextFile(serializeTextFile({ id: 'a' }, body)).body).toBe(body);
     }
   });
+
+  it('多行备注（含冒号与 --- 分隔线）往返后完整还原且正文逐字节不变', () => {
+    const note = '适用场景：发版前核对\n---\n注意：不要删除占位符';
+    const body = '正文第一行\r\n正文第二行\r\n';
+    const parsed = parseTextFile(serializeTextFile({ id: 'a', note }, body));
+    expect(parsed.hasFrontmatter).toBe(true);
+    expect(parsed.meta.note).toBe(note);
+    expect(parsed.body).toBe(body);
+  });
 });

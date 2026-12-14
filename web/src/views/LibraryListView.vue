@@ -1,12 +1,25 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { countTagNodes, findLibraryConflict, parseBackupBundle } from '@shared/backup.ts';
+import type { BackupBundle, BackupImportMode, BackupImportPlan, LibraryMeta } from '@shared/types.ts';
 import * as api from '../api.ts';
 import ModalDialog from '../components/ModalDialog.vue';
-import { confirm, describeError, loadLibraries, openLibrary, store, toast } from '../store.ts';
+import { confirm, describeError, isDark, loadLibraries, openLibrary, store, toast } from '../store.ts';
+import { formatDateTime } from '../lib/format.ts';
 import { hueOf, swatch } from '../lib/tagColor.ts';
 import { isComposing } from '../lib/keys.ts';
 
-type Dialog = 'none' | 'create' | 'rename' | 'open';
+type Dialog = 'none' | 'create' | 'rename' | 'open' | 'importBackup';
+
+interface BackupPreviewRow {
+  index: number;
+  name: string;
+  textCount: number;
+  tagCount: number;
+  checked: boolean;
+  conflict: LibraryMeta | null;
+  mode: BackupImportMode;
+}
 
 const dialog = ref<Dialog>('none');
 const name = ref('');
@@ -14,6 +27,8 @@ const renameId = ref('');
 const manualPath = ref('');
 const dataRoot = ref('');
 const working = ref(false);
+const backupFileInput = ref<HTMLInputElement | null>(null);
+const backupPreview = ref<{ filename: string; bundle: BackupBundle; rows: BackupPreviewRow[] } | null>(null);
 
 onMounted(async () => {
   await loadLibraries();
@@ -113,7 +128,7 @@ async function changeDataRoot(): Promise<void> {
   });
 }
 
-const colorOf = (id: string) => swatch(hueOf(id));
+const colorOf = (id: string) => swatch(hueOf(id), isDark.value);
 
 async function open(id: string): Promise<void> {
   try {
@@ -122,6 +137,92 @@ async function open(id: string): Promise<void> {
     toast('error', describeError(error));
     await loadLibraries().catch(() => undefined);
   }
+}
+
+function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportBackup(libraryId?: string): Promise<void> {
+  if (working.value) return;
+  await run(async () => {
+    const { blob, filename } = await api.exportBackupFile(libraryId);
+    triggerDownload(blob, filename);
+    toast('ok', `已导出备份：${filename}`);
+  });
+}
+
+function pickBackupFile(): void {
+  backupFileInput.value?.click();
+}
+
+async function onBackupFilePicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const raw = await file.text();
+    const bundle = parseBackupBundle(raw);
+    if (bundle.libraries.length === 0) {
+      toast('error', '这份备份文件里没有任何库');
+      return;
+    }
+    const rows: BackupPreviewRow[] = bundle.libraries.map((entry, index) => ({
+      index,
+      name: entry.name,
+      textCount: entry.texts.length,
+      tagCount: countTagNodes(entry.tags),
+      checked: true,
+      conflict: findLibraryConflict(entry, store.libraries),
+      mode: 'create',
+    }));
+    backupPreview.value = { filename: file.name, bundle, rows };
+    dialog.value = 'importBackup';
+  } catch (error) {
+    toast('error', describeError(error));
+  }
+}
+
+const selectedBackupRows = computed(() => backupPreview.value?.rows.filter((row) => row.checked) ?? []);
+const overwriteBackupCount = computed(
+  () => selectedBackupRows.value.filter((row) => row.conflict !== null && row.mode === 'overwrite').length,
+);
+const previewTotalTexts = computed(() =>
+  (backupPreview.value?.rows ?? []).reduce((sum, row) => sum + row.textCount, 0),
+);
+
+async function submitImportBackup(): Promise<void> {
+  const preview = backupPreview.value;
+  if (!preview || working.value) return;
+  const plans: BackupImportPlan[] = preview.rows
+    .filter((row) => row.checked)
+    .map((row) =>
+      row.conflict && row.mode === 'overwrite'
+        ? { index: row.index, mode: 'overwrite', targetLibraryId: row.conflict.id }
+        : { index: row.index, mode: 'create' },
+    );
+  if (plans.length === 0) {
+    toast('error', '请至少勾选一个要导入的库');
+    return;
+  }
+  await run(async () => {
+    const res = await api.importBackup(preview.bundle, plans);
+    dialog.value = 'none';
+    backupPreview.value = null;
+    await loadLibraries();
+    const parts: string[] = [];
+    if (res.imported > 0) parts.push(`新建 ${res.imported} 个库`);
+    if (res.overwritten > 0) parts.push(`覆盖 ${res.overwritten} 个库`);
+    toast('ok', `导入完成：${parts.join('，')}`);
+  });
 }
 </script>
 
@@ -133,8 +234,26 @@ async function open(id: string): Promise<void> {
         <p class="muted">每个库是一个文件夹，标签树和所有文本都在里面。</p>
       </div>
       <div class="page-actions">
+        <button class="btn" type="button" title="切换明暗模式与皮肤" @click="store.themeOpen = true">外观</button>
+        <button
+          class="btn"
+          type="button"
+          :disabled="working || !store.libraries.length"
+          title="将所有库的标签树与文本导出为单个 JSON 备份文件"
+          @click="exportBackup()"
+        >
+          导出全部备份
+        </button>
+        <button class="btn" type="button" :disabled="working" @click="pickBackupFile">导入备份</button>
         <button class="btn" type="button" @click="openFolder">打开文件夹</button>
         <button class="btn btn-primary" type="button" @click="startCreate">新建库</button>
+        <input
+          ref="backupFileInput"
+          type="file"
+          accept=".json,application/json"
+          class="sr-file"
+          @change="onBackupFilePicked"
+        />
       </div>
     </header>
 
@@ -159,6 +278,9 @@ async function open(id: string): Promise<void> {
         </p>
         <p class="card-path" :title="library.path">{{ library.path }}</p>
         <div class="card-actions" @click.stop>
+          <button class="btn btn-ghost btn-sm" type="button" :disabled="working" @click="exportBackup(library.id)">
+            导出
+          </button>
           <button class="btn btn-ghost btn-sm" type="button" @click="startRename(library.id)">重命名</button>
           <button class="btn btn-ghost btn-sm danger" type="button" @click="remove(library.id)">移除</button>
         </div>
@@ -235,6 +357,68 @@ async function open(id: string): Promise<void> {
         <button class="btn" type="button" @click="dialog = 'none'">取消</button>
         <button class="btn btn-primary" type="button" :disabled="working || !manualPath.trim()" @click="openPath(manualPath)">
           打开
+        </button>
+      </template>
+    </ModalDialog>
+
+    <ModalDialog
+      :open="dialog === 'importBackup' && backupPreview !== null"
+      title="导入备份"
+      width="560px"
+      @close="dialog = 'none'"
+    >
+      <template v-if="backupPreview">
+        <p class="backup-summary">
+          <strong>{{ backupPreview.filename }}</strong>
+          <span v-if="backupPreview.bundle.exportedAt" class="muted">
+            · 导出于 <span class="num">{{ formatDateTime(backupPreview.bundle.exportedAt) }}</span>
+          </span>
+          <span class="muted">
+            · 共 <span class="num">{{ backupPreview.rows.length }}</span> 个库、<span class="num">{{ previewTotalTexts }}</span>
+            条文本
+          </span>
+        </p>
+
+        <ul class="backup-list">
+          <li v-for="row in backupPreview.rows" :key="row.index" class="backup-item" :class="{ unchecked: !row.checked }">
+            <label class="backup-item-head">
+              <input v-model="row.checked" type="checkbox" class="backup-check" />
+              <span class="backup-item-name">{{ row.name }}</span>
+              <span class="muted num">{{ row.textCount }} 条文本 · {{ row.tagCount }} 个标签</span>
+            </label>
+            <div v-if="row.checked && row.conflict" class="backup-conflict">
+              <p class="conflict-note">与本机库「{{ row.conflict.name }}」重名或同 ID：</p>
+              <div class="conflict-modes">
+                <label class="conflict-opt">
+                  <input v-model="row.mode" type="radio" :name="`backup-mode-${row.index}`" value="create" />
+                  <span>存为新库（推荐，不动现有数据）</span>
+                </label>
+                <label class="conflict-opt danger">
+                  <input v-model="row.mode" type="radio" :name="`backup-mode-${row.index}`" value="overwrite" />
+                  <span>覆盖原库（旧数据自动归档到 .trash）</span>
+                </label>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </template>
+
+      <template #footer>
+        <button class="btn" type="button" @click="dialog = 'none'">取消</button>
+        <button
+          class="btn"
+          :class="overwriteBackupCount > 0 ? 'btn-danger' : 'btn-primary'"
+          type="button"
+          :disabled="working || selectedBackupRows.length === 0"
+          @click="submitImportBackup"
+        >
+          {{
+            working
+              ? '导入中…'
+              : overwriteBackupCount > 0
+                ? `开始导入（含覆盖 ${overwriteBackupCount} 个库）`
+                : `开始导入（${selectedBackupRows.length} 个库）`
+          }}
         </button>
       </template>
     </ModalDialog>
@@ -364,6 +548,102 @@ async function open(id: string): Promise<void> {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink);
+}
+
+.sr-file {
+  display: none;
+}
+
+.backup-summary {
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.backup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.backup-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.backup-item.unchecked {
+  opacity: 0.55;
+  background: var(--surface-2);
+}
+
+.backup-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.backup-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.backup-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-conflict {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.conflict-note {
+  margin-bottom: 6px;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.conflict-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.conflict-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.conflict-opt input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.conflict-opt.danger {
+  color: var(--danger);
+}
+
+.conflict-opt.danger input {
+  accent-color: var(--danger);
 }
 
 @media (max-width: 720px) {

@@ -81,7 +81,7 @@ export function filterTexts(texts: TextRecord[], tagInfos: TagInfo[], filter: Fi
       if (filter.mode === 'and' ? !hits.every(Boolean) : !hits.some(Boolean)) return false;
     }
     if (terms.length > 0) {
-      const haystack = `${text.title}\n${text.body}\n${text.tags.join('\n')}`.toLowerCase();
+      const haystack = `${text.title}\n${text.body}\n${text.tags.join('\n')}\n${text.source ?? ''}\n${text.note ?? ''}`.toLowerCase();
       if (!terms.every((term) => haystack.includes(term))) return false;
     }
     return true;

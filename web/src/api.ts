@@ -1,5 +1,9 @@
 import type {
+  BackupBundle,
+  BackupImportPlan,
+  BackupImportResult,
   BatchOp,
+  BatchSourceOp,
   LibraryMeta,
   LibraryState,
   LibrarySummary,
@@ -59,6 +63,8 @@ export const updateText = (id: string, key: string, patch: Partial<TextInput>): 
 export const deleteText = (id: string, key: string): Promise<void> => del(textUrl(id, key));
 export const batchTexts = (id: string, op: BatchOp): Promise<{ affected: number }> =>
   post(`${libraryUrl(id)}/texts/batch`, op);
+export const batchUpdateSource = (id: string, op: BatchSourceOp): Promise<{ affected: number }> =>
+  post(`${libraryUrl(id)}/sources/batch`, op);
 
 export const createTag = (id: string, input: { parentId: string | null; name: string }): Promise<{ id: string; path: string }> =>
   post(`${libraryUrl(id)}/tags`, input);
@@ -84,3 +90,24 @@ export const importPaste = (id: string, items: { title: string; body: string }[]
 export const pickFolder = async (): Promise<string | null> => (await post<{ path: string | null }>('/api/system/pick-folder')).path;
 export const getSettings = (): Promise<{ dataRoot: string }> => get('/api/settings');
 export const setSettings = (dataRoot: string): Promise<{ dataRoot: string }> => post('/api/settings', { dataRoot });
+
+export async function exportBackupFile(libraryId?: string): Promise<{ blob: Blob; filename: string }> {
+  const url = libraryId ? `/api/backup/export?libraryId=${encodeURIComponent(libraryId)}` : '/api/backup/export';
+  const res = await fetch(url);
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+    throw new ApiError(data.error?.message ?? `导出失败（${res.status}）`, data.error?.code ?? 'UNKNOWN', res.status);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const asciiMatch = disposition.match(/filename="([^"]+)"/i);
+  const filename = utf8Match
+    ? decodeURIComponent(utf8Match[1])
+    : asciiMatch
+      ? asciiMatch[1]
+      : 'taglib-backup.json';
+  return { blob: await res.blob(), filename };
+}
+
+export const importBackup = (bundle: BackupBundle, plans: BackupImportPlan[]): Promise<BackupImportResult> =>
+  post('/api/backup/import', { bundle, plans });

@@ -34,6 +34,7 @@ export interface TextRecord {
   created: string | null;
   updated: string | null;
   source: string | null;
+  note: string | null;
   /** texts/ 下的文件名 */
   file: string;
 }
@@ -100,6 +101,7 @@ export interface TextInput {
   body: string;
   tags: string[];
   source?: string | null;
+  note?: string | null;
 }
 
 export interface BatchOp {
@@ -108,4 +110,46 @@ export interface BatchOp {
   removeTags?: string[];
   replace?: { from: string; to: string }[];
   delete?: boolean;
+}
+
+export interface BatchSourceOp {
+  keys: string[];
+  source: string | null;
+}
+
+export const BACKUP_FORMAT = 'tag-text-library-backup';
+export const BACKUP_VERSION = 1;
+
+export interface BackupTextEntry {
+  file: string;
+  content: string;
+}
+
+export interface BackupLibraryEntry {
+  id: string;
+  name: string;
+  createdAt: string;
+  tags: TagNode[];
+  texts: BackupTextEntry[];
+}
+
+export interface BackupBundle {
+  format: typeof BACKUP_FORMAT;
+  version: typeof BACKUP_VERSION;
+  exportedAt: string;
+  libraries: BackupLibraryEntry[];
+}
+
+export type BackupImportMode = 'create' | 'overwrite';
+
+export interface BackupImportPlan {
+  index: number;
+  mode: BackupImportMode;
+  targetLibraryId?: string;
+}
+
+export interface BackupImportResult {
+  imported: number;
+  overwritten: number;
+  libraries: LibraryMeta[];
 }

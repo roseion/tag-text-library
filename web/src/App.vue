@@ -3,13 +3,28 @@ import { ref } from 'vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import ImportDialog from './components/ImportDialog.vue';
 import ModalDialog from './components/ModalDialog.vue';
+import NoteModal from './components/NoteModal.vue';
+import ThemeModal from './components/ThemeModal.vue';
 import ToastHost from './components/ToastHost.vue';
 import LibraryListView from './views/LibraryListView.vue';
+import SourceView from './views/SourceView.vue';
 import TagManagerView from './views/TagManagerView.vue';
 import TextView from './views/TextView.vue';
 import TextEditorDrawer from './components/TextEditorDrawer.vue';
+import TextReaderDrawer from './components/TextReaderDrawer.vue';
 import { isComposing } from './lib/keys.ts';
-import { allTexts, describeError, openCreate, renameCurrentLibrary, setView, showLibraries, store, toast, undoLast } from './store.ts';
+import {
+  allTexts,
+  describeError,
+  openCreate,
+  renameCurrentLibrary,
+  setView,
+  showLibraries,
+  sourceCount,
+  store,
+  toast,
+  undoLast,
+} from './store.ts';
 
 const renaming = ref(false);
 const name = ref('');
@@ -40,6 +55,9 @@ async function submitRename(): Promise<void> {
         <button type="button" :class="{ active: store.view === 'texts' }" @click="setView('texts')">
           文本<span class="num badge">{{ allTexts.length }}</span>
         </button>
+        <button type="button" :class="{ active: store.view === 'sources' }" @click="setView('sources')">
+          来源<span class="num badge">{{ sourceCount }}</span>
+        </button>
         <button type="button" :class="{ active: store.view === 'tags' }" @click="setView('tags')">标签管理</button>
       </nav>
       <div class="actions">
@@ -52,6 +70,7 @@ async function submitRename(): Promise<void> {
         >
           撤销：{{ store.state.undo.label }}
         </button>
+        <button class="btn" type="button" title="切换明暗模式与皮肤" @click="store.themeOpen = true">外观</button>
         <button class="btn" type="button" @click="store.importOpen = true">导入</button>
         <button class="btn btn-primary" type="button" @click="openCreate">新建文本</button>
       </div>
@@ -60,6 +79,7 @@ async function submitRename(): Promise<void> {
     <main class="main">
       <LibraryListView v-if="store.view === 'libraries'" />
       <TextView v-else-if="store.view === 'texts'" />
+      <SourceView v-else-if="store.view === 'sources'" />
       <TagManagerView v-else-if="store.view === 'tags'" />
     </main>
 
@@ -81,7 +101,10 @@ async function submitRename(): Promise<void> {
       </template>
     </ModalDialog>
 
+    <TextReaderDrawer />
     <TextEditorDrawer />
+    <NoteModal />
+    <ThemeModal />
     <ImportDialog />
     <ConfirmDialog />
     <ToastHost />

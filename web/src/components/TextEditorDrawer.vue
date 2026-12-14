@@ -5,7 +5,17 @@ import TagPicker from './TagPicker.vue';
 import { editorProblem, inTreeOrder } from '../lib/editor.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { isComposing } from '../lib/keys.ts';
-import { deleteCurrent, editorDirty, requestCloseEditor, saveEditor, store, tagInfos } from '../store.ts';
+import { isHttpUrl } from '../lib/sources.ts';
+import {
+  commitManualTagInput,
+  deleteCurrent,
+  editorDirty,
+  removeNewTag,
+  requestCloseEditor,
+  saveEditor,
+  store,
+  tagInfos,
+} from '../store.ts';
 
 const editor = store.editor;
 const panel = ref<HTMLElement | null>(null);
@@ -18,8 +28,21 @@ const record = computed(() =>
 const validPaths = computed(() => new Set(tagInfos.value.map((info) => info.path)));
 /** 不在标签树里的已选标签：保存时原样保留，等「待整理」里处理，但在这里可以先去掉。 */
 const invalidTags = computed(() => editor.tags.filter((path) => !validPaths.value.has(path)));
-const problem = computed(() => editorProblem({ title: editor.title, tags: editor.tags }));
+const problem = computed(() =>
+  editorProblem({
+    title: editor.title,
+    tags: editor.tags,
+    newTags: editor.newTags,
+    tagInput: editor.tagInput,
+  }),
+);
 const status = computed(() => problem.value ?? (editorDirty.value ? '有未保存的改动' : 'Ctrl + Enter 保存'));
+
+function onManualTagEnter(event: KeyboardEvent): void {
+  if (isComposing(event) || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  void commitManualTagInput();
+}
 
 function removeTag(path: string): void {
   editor.tags = inTreeOrder(
@@ -118,6 +141,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             spellcheck="false"
           ></textarea>
 
+          <textarea
+            v-model="editor.note"
+            class="note-input"
+            rows="3"
+            placeholder="备注（可选，不会被一键复制）：使用场景、注意事项或填写说明"
+            aria-label="备注"
+            spellcheck="false"
+          ></textarea>
+
           <section class="tags-block">
             <div class="block-head">
               <h3>标签</h3>
@@ -125,21 +157,63 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             </div>
             <div class="chosen">
               <TagChip v-for="path in editor.tags" :key="path" :path="path" removable @remove="removeTag" />
-              <span v-if="!editor.tags.length" class="chosen-empty">还没有选择标签</span>
+              <button
+                v-for="name in editor.newTags"
+                :key="`new:${name}`"
+                type="button"
+                class="new-chip"
+                :title="`保存时新建为顶层标签「${name}」，点一下移除`"
+                :aria-label="`移除待新建标签「${name}」`"
+                @click="removeNewTag(name)"
+              >
+                <span class="new-badge" aria-hidden="true">新</span>
+                <span class="new-text">{{ name }}</span>
+                <span class="new-mark" aria-hidden="true">×</span>
+              </button>
+              <span v-if="!editor.tags.length && !editor.newTags.length" class="chosen-empty">还没有选择标签</span>
             </div>
             <p v-if="invalidTags.length" class="invalid-hint">
               有 {{ invalidTags.length }} 个标签不在标签树里。保存时会原样保留；也可以点 × 去掉，或到「标签管理」的「待整理」里补建。
             </p>
+            <div class="manual-tag-row">
+              <input
+                v-model="editor.tagInput"
+                class="input manual-tag-input"
+                type="text"
+                placeholder="手填新标签，多个用逗号分隔（新建为顶层，保存时生效）"
+                aria-label="手填新标签"
+                @keydown.enter="onManualTagEnter"
+              />
+              <button
+                type="button"
+                class="btn btn-sm"
+                :disabled="!editor.tagInput.trim()"
+                @click="commitManualTagInput"
+              >
+                添加
+              </button>
+            </div>
             <TagPicker :selected="editor.tags" @update:selected="editor.tags = $event" />
           </section>
 
-          <input
-            v-model="editor.source"
-            class="input source-input"
-            type="text"
-            placeholder="来源（可选）：网址、书名或出处"
-            aria-label="来源"
-          />
+          <div class="source-row">
+            <input
+              v-model="editor.source"
+              class="input source-input"
+              type="text"
+              placeholder="来源（可选）：网址、书名或出处"
+              aria-label="来源"
+            />
+            <a
+              v-if="isHttpUrl(editor.source)"
+              class="btn btn-sm source-open"
+              :href="editor.source.trim()"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              打开 ↗
+            </a>
+          </div>
         </div>
 
         <footer class="drawer-foot">
@@ -162,7 +236,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   z-index: 40;
   display: flex;
   justify-content: flex-end;
-  background: rgb(16 24 22 / 38%);
+  background: var(--overlay);
   animation: fade-in 0.12s ease-out;
 }
 
@@ -278,6 +352,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   outline-offset: 0;
 }
 
+.note-input {
+  flex: none;
+  min-height: 76px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  resize: vertical;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.note-input::placeholder {
+  color: var(--ink-3);
+}
+
+.note-input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 0;
+}
+
 .tags-block {
   display: flex;
   flex: none;
@@ -314,14 +410,81 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   line-height: 22px;
 }
 
+.new-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px 0 5px;
+  overflow: hidden;
+  border: 1px dashed var(--accent);
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: filter 0.12s;
+}
+
+.new-chip:hover {
+  filter: brightness(0.96);
+}
+
+.new-badge {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.new-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.new-mark {
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.75;
+}
+
+.manual-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.manual-tag-input {
+  flex: 1;
+  min-width: 0;
+}
+
 .invalid-hint {
   color: var(--warn);
   font-size: 12px;
   line-height: 1.6;
 }
 
-.source-input {
+.source-row {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.source-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.source-open {
+  text-decoration: none;
 }
 
 .drawer-foot {

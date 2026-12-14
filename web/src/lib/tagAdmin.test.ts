@@ -20,6 +20,7 @@ const text = (key: string, tags: string[], invalidTags: string[] = []): TextReco
   created: null,
   updated: null,
   source: null,
+  note: null,
   file: `${key}.md`,
 });
 

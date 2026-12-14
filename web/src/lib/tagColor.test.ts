@@ -53,4 +53,11 @@ describe('swatch', () => {
     expect(colors.fg).toBe('hsl(150 45% 26%)');
     expect(colors.solid).toBe('hsl(150 50% 44%)');
   });
+
+  it('深色模式下返回低饱和暗底与柔和亮字', () => {
+    const darkColors = swatch(150, true);
+    expect(darkColors.bg).toBe('hsl(150 34% 22%)');
+    expect(darkColors.fg).toBe('hsl(150 70% 82%)');
+    expect(darkColors.solid).toBe('hsl(150 52% 44%)');
+  });
 });

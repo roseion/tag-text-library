@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import type { TagNode } from '@shared/types.ts';
 import { flattenTags } from '@shared/tagTree.ts';
 import { hueOf, swatch } from '../lib/tagColor.ts';
-import { store, tagInfos, toggleTag } from '../store.ts';
+import { isDark, store, tagInfos, toggleTag } from '../store.ts';
 
 const props = defineProps<{ node: TagNode; depth: number }>();
 
@@ -11,7 +11,7 @@ const collapsed = ref(false);
 
 const info = computed(() => tagInfos.value.find((item) => item.id === props.node.id));
 const selected = computed(() => info.value !== undefined && store.filter.tagIds.includes(info.value.id));
-const color = computed(() => swatch(hueOf(props.node.id)).solid);
+const color = computed(() => swatch(hueOf(props.node.id), isDark.value).solid);
 
 // 折叠的分支里如果有被选中的标签，仍然展开，免得筛选条件看不见
 const hidesSelection = computed(

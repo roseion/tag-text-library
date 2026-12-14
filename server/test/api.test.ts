@@ -119,6 +119,11 @@ describe('接口', () => {
 
     const keys = (await call(app, 'GET', `/api/libraries/${lib.id}`)).body.texts.map((t: { key: string }) => t.key);
     expect((await call(app, 'POST', `/api/libraries/${lib.id}/texts/batch`, { keys, addTags: ['A'] })).body).toEqual({ affected: 2 });
+    expect((await call(app, 'POST', `/api/libraries/${lib.id}/sources/batch`, { keys, source: '小红书' })).body).toEqual({ affected: 2 });
+    expect((await call(app, 'GET', `/api/libraries/${lib.id}`)).body.texts.map((t: { source: string | null }) => t.source)).toEqual([
+      '小红书',
+      '小红书',
+    ]);
     const bad = await call(app, 'POST', `/api/libraries/${lib.id}/texts/batch`, { keys, addTags: ['不存在'] });
     expect(bad.status).toBe(400);
     expect(bad.body.error.code).toBe('TAG_NOT_FOUND');
@@ -191,6 +196,33 @@ describe('接口', () => {
     await call(app, 'POST', '/api/libraries', { name: '库' });
     expect((await call(app, 'GET', '/api/libraries')).body).toMatchObject([{ name: '库', textCount: 0, tagCount: 0 }]);
     expect((await call(app, 'GET', '/api/settings')).body).toEqual({ dataRoot: path.resolve(dataRoot) });
+    await app.close();
+  });
+
+  it('备份导出与导入恢复接口', async () => {
+    const app = await openApp();
+    const lib = (await call(app, 'POST', '/api/libraries', { name: '工作库' })).body;
+    await call(app, 'POST', `/api/libraries/${lib.id}/tags`, { parentId: null, name: '通用' });
+    await call(app, 'POST', `/api/libraries/${lib.id}/texts`, {
+      title: '测试条目',
+      body: '正文内容\r\n',
+      tags: ['通用'],
+      note: '使用说明',
+    });
+
+    const exported = await app.inject({ method: 'GET', url: `/api/backup/export?libraryId=${encodeURIComponent(lib.id)}` });
+    expect(exported.statusCode).toBe(200);
+    expect(exported.headers['content-disposition']).toContain('attachment;');
+    const bundle = JSON.parse(exported.body);
+    expect(bundle.libraries).toHaveLength(1);
+
+    const imported = await call(app, 'POST', '/api/backup/import', {
+      bundle,
+      plans: [{ index: 0, mode: 'create' }],
+    });
+    expect(imported.status).toBe(201);
+    expect(imported.body).toMatchObject({ imported: 1, overwritten: 0 });
+    expect((await call(app, 'GET', '/api/libraries')).body).toHaveLength(2);
     await app.close();
   });
 

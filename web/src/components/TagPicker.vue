@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { inTreeOrder, pickerRows } from '../lib/editor.ts';
 import { hueOf, swatch } from '../lib/tagColor.ts';
-import { store, tagInfos } from '../store.ts';
+import { isDark, store, tagInfos } from '../store.ts';
 
 const props = defineProps<{ selected: string[] }>();
 const emit = defineEmits<{ 'update:selected': [paths: string[]] }>();
@@ -38,7 +38,7 @@ function toggle(id: string, checked: boolean): void {
 <template>
   <div class="picker">
     <p v-if="!rows.length" class="picker-empty">
-      这个库还没有标签。先到「标签管理」里建一棵标签树，再来给文本打标签。
+      这个库还没有标签。可以直接在上方输入框手填新标签，或到「标签管理」里先建一棵标签树。
     </p>
     <div v-else class="picker-list" role="group" aria-label="选择标签">
       <div
@@ -46,7 +46,7 @@ function toggle(id: string, checked: boolean): void {
         :key="row.id"
         class="picker-row"
         :class="{ checked: isChecked(row.id) }"
-        :style="{ '--depth': row.depth, '--swatch': swatch(hueOf(row.id)).solid }"
+        :style="{ '--depth': row.depth, '--swatch': swatch(hueOf(row.id), isDark).solid }"
       >
         <button
           v-if="row.hasChildren"

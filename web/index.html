@@ -3,8 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <title>标签文本库</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('taglib.themeMode');
+          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = mode === 'light' || mode === 'dark' ? mode : sysDark ? 'dark' : 'light';
+          var lightSkin = localStorage.getItem('taglib.lightSkin');
+          var darkSkin = localStorage.getItem('taglib.darkSkin');
+          var skin =
+            theme === 'dark'
+              ? darkSkin === 'espresso' || darkSkin === 'obsidian'
+                ? darkSkin
+                : 'pine'
+              : lightSkin === 'parchment' || lightSkin === 'mist'
+                ? lightSkin
+                : 'celadon';
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.dataset.skin = skin;
+          root.style.colorScheme = theme;
+        } catch (e) {}
+      })();
+    </script>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 4h13l11 11-13 13L4 17z' fill='%230e7c6b'/%3E%3Ccircle cx='11' cy='11' r='2.8' fill='white'/%3E%3C/svg%3E"

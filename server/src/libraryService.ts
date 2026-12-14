@@ -1,11 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseBackupBundle, uniqueLibraryName } from '../../shared/backup.ts';
 import { buildTagInfos } from '../../shared/filter.ts';
 import { sanitizeFilename, uniqueFilename } from '../../shared/filename.ts';
 import * as tree from '../../shared/tagTree.ts';
 import {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
   DEFAULT_TEXTS_DIR,
+  type BackupBundle,
+  type BackupImportPlan,
+  type BackupImportResult,
+  type BackupLibraryEntry,
   type BatchOp,
+  type BatchSourceOp,
   type LibraryMeta,
   type LibraryState,
   type LibrarySummary,
@@ -39,6 +47,12 @@ const toAppError = (error: unknown): unknown =>
   error instanceof tree.TagTreeError ? new AppError(error.code, error.message) : error;
 
 const asTrimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+const asNote = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(/\r\n?/g, '\n').trim();
+  return clean || null;
+};
 
 const samePath = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
@@ -81,6 +95,7 @@ function toRecord(
     created: asTrimmed(meta.created) || null,
     updated: asTrimmed(meta.updated) || null,
     source: asTrimmed(meta.source) || null,
+    note: asNote(meta.note),
     file,
   };
 }
@@ -93,9 +108,11 @@ function buildMeta(fields: {
   created: string;
   updated: string;
   source: string | null;
+  note: string | null;
 }): Record<string, unknown> {
   const meta: Record<string, unknown> = { ...fields };
   if (!fields.source) delete meta.source;
+  if (!fields.note) delete meta.note;
   return meta;
 }
 
@@ -300,7 +317,15 @@ export class LibraryService {
     const tags = this.requireTags(library, input.tags);
     const body = typeof input.body === 'string' ? input.body : '';
     const now = new Date().toISOString();
-    const meta = buildMeta({ id: newTextId(), title, tags, created: now, updated: now, source: asTrimmed(input.source) || null });
+    const meta = buildMeta({
+      id: newTextId(),
+      title,
+      tags,
+      created: now,
+      updated: now,
+      source: asTrimmed(input.source) || null,
+      note: asNote(input.note),
+    });
     const file = uniqueFilename(`${sanitizeFilename(title)}.md`, listTextFilenames(textsDirOf(library)));
     this.writeTextFile(library, file, meta, body);
     this.notify(library.id);
@@ -314,6 +339,7 @@ export class LibraryService {
     const body = typeof patch.body === 'string' ? patch.body : record.body;
     const tags = patch.tags !== undefined ? this.requireTags(library, patch.tags, record) : record.tags;
     const source = patch.source !== undefined ? asTrimmed(patch.source) || null : record.source;
+    const note = patch.note !== undefined ? asNote(patch.note) : record.note;
     const meta = buildMeta({
       id: record.id ?? newTextId(),
       title,
@@ -321,6 +347,7 @@ export class LibraryService {
       created: record.created ?? new Date().toISOString(),
       updated: new Date().toISOString(),
       source,
+      note,
     });
     const file = uniqueFilename(
       `${sanitizeFilename(title)}.md`,
@@ -391,6 +418,36 @@ export class LibraryService {
     return { affected: targets.length };
   }
 
+  /** 批量修改或清空一批文本的来源。正文原样保留，写入前拍快照支持一步撤销。 */
+  batchUpdateSource(id: string, op: BatchSourceOp): { affected: number } {
+    const library = this.meta(id);
+    const keys = new Set(Array.isArray(op?.keys) ? op.keys.map(asTrimmed).filter(Boolean) : []);
+    const nextSource = asTrimmed(op?.source) || null;
+    const targets = this.scan(library).texts.filter(
+      (text) => keys.has(text.key) && (text.source ?? null) !== nextSource,
+    );
+    if (targets.length === 0) return { affected: 0 };
+
+    const snapshot = new SnapshotWriter(library.path, nextSource ? '修改来源' : '清空来源');
+    try {
+      const files = targets.map((text) => {
+        const file = path.join(textsDirOf(library), text.file);
+        snapshot.track(file);
+        return { file, text };
+      });
+      for (const { file, text } of files) {
+        const { meta, body } = parseTextFile(fs.readFileSync(file, 'utf8'));
+        writeTextAtomic(file, serializeTextFile(withSource(meta, text, nextSource), body));
+      }
+      snapshot.commit();
+    } catch (error) {
+      snapshot.rollback();
+      throw error;
+    }
+    this.notify(library.id);
+    return { affected: targets.length };
+  }
+
   /** 把一批文件原样复制进库的文本目录。不加头部、不改内容，所以它们进入「未分类」，之后批量打标签。 */
   importFiles(id: string, files: { name: string; data: Buffer }[]): { imported: number } {
     const library = this.meta(id);
@@ -433,7 +490,7 @@ export class LibraryService {
         const file = uniqueFilename(`${sanitizeFilename(title)}.md`, taken);
         const target = path.join(textsDirOf(library), file);
         snapshot.track(target);
-        const meta = buildMeta({ id: newTextId(), title, tags: [], created: now, updated: now, source: null });
+        const meta = buildMeta({ id: newTextId(), title, tags: [], created: now, updated: now, source: null, note: null });
         writeTextAtomic(target, serializeTextFile(meta, body));
         taken.add(file);
         imported += 1;
@@ -445,6 +502,177 @@ export class LibraryService {
     }
     this.notify(library.id);
     return { imported };
+  }
+
+  // ---------- 备份导出与导入恢复 ----------
+
+  /** 导出单个库或全部库的备份包（不含 .trash 和 .history），保留文件原文逐字节不变。 */
+  exportBackup(libraryId?: string): BackupBundle {
+    const targets: LibraryMeta[] = [];
+    if (libraryId) {
+      const lib = this.meta(libraryId);
+      if (!fs.existsSync(lib.path)) throw new AppError('LIBRARY_MISSING', '库文件夹不存在，无法导出', 400);
+      targets.push(lib);
+    } else {
+      for (const lib of readRegistry(this.dataRoot)) {
+        if (fs.existsSync(lib.path)) targets.push(lib);
+      }
+    }
+
+    const libraries: BackupLibraryEntry[] = targets.map((lib) => {
+      const textsDir = textsDirOf(lib);
+      const texts = listTextFilenames(textsDir).map((file) => ({
+        file,
+        content: fs.readFileSync(path.join(textsDir, file), 'utf8'),
+      }));
+      return {
+        id: lib.id,
+        name: lib.name,
+        createdAt: lib.createdAt,
+        tags: readTagTree(lib.path),
+        texts,
+      };
+    });
+
+    return {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      libraries,
+    };
+  }
+
+  /** 按用户确认的计划导入备份包。存为新库绝不触碰已有数据；覆盖原库前自动把旧数据归档进 .trash。 */
+  importBackup(rawBundle: unknown, plans?: BackupImportPlan[]): BackupImportResult {
+    let bundle: BackupBundle;
+    try {
+      bundle = parseBackupBundle(rawBundle);
+    } catch (error) {
+      throw new AppError('INVALID_BACKUP', error instanceof Error ? error.message : '备份文件格式不正确', 400);
+    }
+
+    const effectivePlans: BackupImportPlan[] =
+      Array.isArray(plans) && plans.length > 0
+        ? plans
+        : bundle.libraries.map((_, index) => ({ index, mode: 'create' }));
+    if (effectivePlans.length === 0) {
+      throw new AppError('INVALID_INPUT', '请至少选择一个要导入的库', 400);
+    }
+
+    const seenIndex = new Set<number>();
+    for (const plan of effectivePlans) {
+      if (!Number.isInteger(plan.index) || plan.index < 0 || plan.index >= bundle.libraries.length) {
+        throw new AppError('INVALID_INPUT', '导入计划包含无效的库序号', 400);
+      }
+      if (seenIndex.has(plan.index)) {
+        throw new AppError('INVALID_INPUT', '导入计划包含重复的库序号', 400);
+      }
+      seenIndex.add(plan.index);
+    }
+
+    const assignTagIds = (nodes: TagNode[]): TagNode[] =>
+      nodes.map((node) => ({
+        id: node.id || newTagId(),
+        name: node.name,
+        children: assignTagIds(node.children),
+      }));
+
+    let imported = 0;
+    let overwritten = 0;
+    const libraries: LibraryMeta[] = [];
+
+    for (const plan of effectivePlans) {
+      const entry = bundle.libraries[plan.index];
+      if (plan.mode === 'overwrite') {
+        if (!plan.targetLibraryId) {
+          throw new AppError('INVALID_INPUT', `库「${entry.name}」缺少覆盖目标`, 400);
+        }
+        const target = this.meta(plan.targetLibraryId);
+        if (!fs.existsSync(target.path)) {
+          throw new AppError('LIBRARY_MISSING', `目标库「${target.name}」的文件夹不存在`, 400);
+        }
+        const textsDir = textsDirOf(target);
+        fs.mkdirSync(textsDir, { recursive: true });
+
+        // 覆盖前先把旧标签树与旧文本整体归档进 .trash，防止误覆盖丢数据
+        const archiveDir = path.join(target.path, TRASH_DIR, `before-restore-${stamp()}`);
+        const oldFiles = listTextFilenames(textsDir);
+        const tagsFile = path.join(target.path, TAGS_FILE);
+        if (oldFiles.length > 0 || fs.existsSync(tagsFile)) {
+          fs.mkdirSync(archiveDir, { recursive: true });
+          if (fs.existsSync(tagsFile)) fs.copyFileSync(tagsFile, path.join(archiveDir, TAGS_FILE));
+          for (const file of oldFiles) {
+            fs.copyFileSync(path.join(textsDir, file), path.join(archiveDir, file));
+          }
+          for (const file of oldFiles) {
+            fs.rmSync(path.join(textsDir, file), { force: true });
+          }
+        }
+
+        writeTagTree(target.path, assignTagIds(entry.tags));
+        const taken = new Set<string>();
+        for (const item of entry.texts) {
+          const file = uniqueFilename(item.file, taken);
+          writeTextAtomic(path.join(textsDir, file), item.content);
+          taken.add(file);
+        }
+
+        const updated: LibraryMeta = { ...target, name: entry.name };
+        writeLibraryFile(target.path, {
+          id: updated.id,
+          name: updated.name,
+          createdAt: updated.createdAt,
+          textsDir: updated.textsDir,
+        });
+        const registry = readRegistry(this.dataRoot).map((lib) => (lib.id === updated.id ? updated : lib));
+        this.saveRegistry(registry);
+        this.notify(updated.id);
+        overwritten += 1;
+        libraries.push(updated);
+      } else {
+        const registry = readRegistry(this.dataRoot);
+        const name = uniqueLibraryName(
+          entry.name,
+          registry.map((lib) => lib.name),
+        );
+        const existingDirs = fs.existsSync(this.dataRoot) ? fs.readdirSync(this.dataRoot) : [];
+        const folder = uniqueFilename(sanitizeFilename(name), existingDirs);
+        const dir = path.join(this.dataRoot, folder);
+        const meta: LibraryMeta = {
+          id: newLibraryId(),
+          name,
+          path: dir,
+          createdAt: entry.createdAt || new Date().toISOString(),
+          textsDir: DEFAULT_TEXTS_DIR,
+        };
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+          initLibraryFolder(dir, {
+            id: meta.id,
+            name: meta.name,
+            createdAt: meta.createdAt,
+            textsDir: meta.textsDir,
+          });
+          writeTagTree(dir, assignTagIds(entry.tags));
+          const textsDir = textsDirOf(meta);
+          const taken = new Set<string>();
+          for (const item of entry.texts) {
+            const file = uniqueFilename(item.file, taken);
+            writeTextAtomic(path.join(textsDir, file), item.content);
+            taken.add(file);
+          }
+          this.saveRegistry([...registry, meta]);
+        } catch (error) {
+          fs.rmSync(dir, { recursive: true, force: true });
+          throw error;
+        }
+        imported += 1;
+        libraries.push(meta);
+      }
+    }
+
+    this.notify('*');
+    return { imported, overwritten, libraries };
   }
 
   // ---------- 内部 ----------
@@ -540,5 +768,26 @@ function withTags(meta: Record<string, unknown>, text: TextRecord, tags: string[
     created: text.created ?? now,
     updated: text.updated ?? now,
     source: text.source,
+    note: text.note,
+  });
+}
+
+/** 改写一条文本的来源。置空时删除 YAML 里的 source 字段；无头部的外部文件首次写入时补全头部。 */
+function withSource(meta: Record<string, unknown>, text: TextRecord, source: string | null): Record<string, unknown> {
+  if (typeof meta.id === 'string' && meta.id) {
+    const next: Record<string, unknown> = { ...meta };
+    if (source) next.source = source;
+    else delete next.source;
+    return next;
+  }
+  const now = new Date().toISOString();
+  return buildMeta({
+    id: newTextId(),
+    title: text.title,
+    tags: text.tags,
+    created: text.created ?? now,
+    updated: text.updated ?? now,
+    source,
+    note: text.note,
   });
 }

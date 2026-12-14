@@ -4,7 +4,8 @@ import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import multipart from '@fastify/multipart';
-import type { BatchOp, TextInput } from '../../shared/types.ts';
+import { sanitizeFilename } from '../../shared/filename.ts';
+import type { BackupImportPlan, BatchOp, BatchSourceOp, TextInput } from '../../shared/types.ts';
 import { AppError } from './errors.ts';
 import { LibraryService } from './libraryService.ts';
 import { pickFolder } from './storage/picker.ts';
@@ -132,6 +133,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   app.post('/api/libraries/:id/texts/batch', async (request) =>
     service.batchTexts(params(request).id, body<BatchOp>(request)),
   );
+  app.post('/api/libraries/:id/sources/batch', async (request) =>
+    service.batchUpdateSource(params(request).id, body<BatchSourceOp>(request)),
+  );
 
   // ---------- 标签 ----------
   app.post('/api/libraries/:id/tags', async (request, reply) =>
@@ -184,6 +188,31 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     const { id } = params(request);
     const items = body<{ items?: { title?: string; body: string }[] }>(request).items ?? [];
     return reply.code(201).send(service.importPaste(id, items));
+  });
+
+  // ---------- 备份导出与导入恢复 ----------
+  app.get('/api/backup/export', async (request, reply) => {
+    const query = (request.query ?? {}) as { libraryId?: string };
+    const libraryId = typeof query.libraryId === 'string' && query.libraryId.trim() ? query.libraryId.trim() : undefined;
+    const bundle = service.exportBackup(libraryId);
+    const day = new Date().toISOString().slice(0, 10);
+    const baseName =
+      libraryId && bundle.libraries[0]
+        ? `${sanitizeFilename(bundle.libraries[0].name)}-backup-${day}.json`
+        : `taglib-backup-${day}.json`;
+    reply.header('content-type', 'application/json; charset=utf-8');
+    reply.header(
+      'content-disposition',
+      `attachment; filename="taglib-backup-${day}.json"; filename*=UTF-8''${encodeURIComponent(baseName)}`,
+    );
+    return reply.send(`${JSON.stringify(bundle, null, 2)}\n`);
+  });
+
+  app.post('/api/backup/import', async (request, reply) => {
+    const payload = body<{ bundle?: unknown; plans?: BackupImportPlan[] }>(request);
+    const result = service.importBackup(payload.bundle, payload.plans);
+    syncWatcher();
+    return reply.code(201).send(result);
   });
 
   // ---------- 系统 ----------

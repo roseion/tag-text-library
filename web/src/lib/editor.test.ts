@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TagInfo, TagNode } from '@shared/types.ts';
-import { editorProblem, inTreeOrder, pickerRows, textPatch } from './editor.ts';
+import { editorProblem, inTreeOrder, parseManualTags, pickerRows, textPatch } from './editor.ts';
 
 const node = (id: string, name: string, children: TagNode[] = []): TagNode => ({ id, name, children });
 
@@ -56,6 +56,68 @@ describe('editorProblem', () => {
     expect(editorProblem({ title: '标题', tags: [] })).toBe('至少选择一个标签');
     expect(editorProblem({ title: '标题', tags: ['软件'] })).toBeNull();
   });
+
+  it('支持待新建标签与手填草稿；手填含 / 或超长时给出提示', () => {
+    expect(editorProblem({ title: '标题', tags: [], newTags: ['灵感'] })).toBeNull();
+    expect(editorProblem({ title: '标题', tags: [], tagInput: '灵感，写作' })).toBeNull();
+    expect(editorProblem({ title: '标题', tags: ['软件'], tagInput: '软件/子项' })).toContain('/');
+    expect(editorProblem({ title: '标题', tags: ['软件'], tagInput: 'a'.repeat(51) })).toContain('50');
+  });
+});
+
+describe('parseManualTags', () => {
+  const infos: TagInfo[] = [
+    { id: 'soft', name: '软件', parentId: null, path: '软件', depth: 0, directCount: 0, subtreeCount: 0 },
+    { id: 'ai', name: 'AI', parentId: null, path: 'AI', depth: 0, directCount: 0, subtreeCount: 0 },
+    { id: 'design', name: '设计', parentId: 'soft', path: '软件/设计', depth: 1, directCount: 0, subtreeCount: 0 },
+    { id: 'office', name: '办公', parentId: null, path: '办公', depth: 0, directCount: 0, subtreeCount: 0 },
+    { id: 'o_design', name: '设计', parentId: 'office', path: '办公/设计', depth: 1, directCount: 0, subtreeCount: 0 },
+  ];
+
+  it('支持中英文逗号拆分、去空白、忽略空项并对本批忽略大小写去重', () => {
+    const res = parseManualTags('  笔记, 写作，笔记 , Note , note ， ', infos);
+    expect(res).toEqual({
+      error: null,
+      candidates: ['笔记', '写作', 'Note'],
+      topDuplicates: [],
+      childDuplicates: [],
+    });
+  });
+
+  it('禁止包含 / 与超过 50 个字符', () => {
+    expect(parseManualTags('写作, 软件/前端', infos).error).toContain('/');
+    expect(parseManualTags('😀'.repeat(50), infos).error).toBeNull();
+    expect(parseManualTags('😀'.repeat(51), infos).error).toContain('50');
+  });
+
+  it('顶层重名（忽略大小写）归入 topDuplicates 且不进入 candidates', () => {
+    const res = parseManualTags('ai, 新分类, 软件', infos);
+    expect(res.error).toBeNull();
+    expect(res.candidates).toEqual(['新分类']);
+    expect(res.topDuplicates).toEqual([
+      { name: 'ai', paths: ['AI'] },
+      { name: '软件', paths: ['软件'] },
+    ]);
+    expect(res.childDuplicates).toEqual([]);
+  });
+
+  it('仅与子标签重名时归入 childDuplicates 且保留在 candidates', () => {
+    const res = parseManualTags('设计, 新分类', infos);
+    expect(res.error).toBeNull();
+    expect(res.candidates).toEqual(['设计', '新分类']);
+    expect(res.topDuplicates).toEqual([]);
+    expect(res.childDuplicates).toEqual([{ name: '设计', paths: ['软件/设计', '办公/设计'] }]);
+  });
+
+  it('跳过已在待新建或已选单段标签里的重复项', () => {
+    const res = parseManualTags('待建, 旧失效, 全新', infos, ['待建'], ['旧失效', '软件/设计']);
+    expect(res).toEqual({
+      error: null,
+      candidates: ['全新'],
+      topDuplicates: [],
+      childDuplicates: [],
+    });
+  });
 });
 
 describe('textPatch', () => {
@@ -91,6 +153,13 @@ describe('textPatch', () => {
     const crlf = { ...original, body: '第一行\r\n第二行\r\n' };
     expect(textPatch(crlf, { ...draft, body: '第一行\n改过的\n' })).toEqual({ body: '第一行\r\n改过的\r\n' });
     expect(textPatch(original, { ...draft, body: '第一行\n改过的\n' })).toEqual({ body: '第一行\n改过的\n' });
+  });
+
+  it('只改备注时不提交正文，清空备注提交 null，首尾空白变化不算改动', () => {
+    const withNote = { ...original, note: '旧备注' };
+    expect(textPatch(withNote, { ...draft, note: '  旧备注 \n' })).toBeNull();
+    expect(textPatch(withNote, { ...draft, note: '新备注\n第二行' })).toEqual({ note: '新备注\n第二行' });
+    expect(textPatch(withNote, { ...draft, note: '   ' })).toEqual({ note: null });
   });
 });
 

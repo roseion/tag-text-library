@@ -15,7 +15,7 @@ import {
 import { formatDateTime } from '../lib/format.ts';
 import { isComposing } from '../lib/keys.ts';
 import { hueForPath, swatch } from '../lib/tagColor.ts';
-import { allTexts, confirm, describeError, refreshState, store, tagInfos, toast, undoLast } from '../store.ts';
+import { allTexts, confirm, describeError, isDark, refreshState, store, tagInfos, toast, undoLast } from '../store.ts';
 
 type Dialog = 'none' | 'create' | 'rename' | 'move' | 'merge' | 'delete';
 
@@ -47,7 +47,7 @@ const topCount = computed(() => tagInfos.value.filter((info) => info.depth === 0
 const groups = computed(() => invalidTagGroups(allTexts.value));
 
 const infoById = (id: string): TagInfo | undefined => tagInfos.value.find((info) => info.id === id);
-const colorOf = (info: TagInfo): string => swatch(hueForPath(info.path, tagInfos.value) ?? 0).solid;
+const colorOf = (info: TagInfo): string => swatch(hueForPath(info.path, tagInfos.value) ?? 0, isDark.value).solid;
 /** 上级的路径，给缩进后的子标签当上下文。 */
 const parentPathOf = (info: TagInfo): string => info.path.slice(0, Math.max(0, info.path.length - info.name.length - 1));
 
@@ -469,7 +469,7 @@ async function fixRemove(group: InvalidTagGroup): Promise<void> {
   gap: 12px;
   margin: 0 20px 12px;
   padding: 8px 12px;
-  border: 1px solid #bfe0d6;
+  border: 1px solid var(--accent-line);
   border-radius: var(--radius);
   background: var(--accent-soft);
   color: var(--accent-hover);
@@ -623,9 +623,9 @@ async function fixRemove(group: InvalidTagGroup): Promise<void> {
 
 .fix-item {
   padding: 10px 12px;
-  border: 1px solid #f0dcae;
+  border: 1px solid var(--warn-line);
   border-radius: var(--radius-sm);
-  background: #fffaf0;
+  background: var(--warn-surface);
 }
 
 .fix-head {

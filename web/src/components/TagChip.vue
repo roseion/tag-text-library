@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { hueForPath, swatch } from '../lib/tagColor.ts';
-import { store, tagInfos, toggleTag } from '../store.ts';
+import { isDark, store, tagInfos, toggleTag } from '../store.ts';
 
 /**
  * 默认是列表里的筛选按钮，点一下按这个标签筛选。
@@ -13,7 +13,7 @@ const emit = defineEmits<{ remove: [path: string] }>();
 
 const info = computed(() => tagInfos.value.find((item) => item.path === props.path));
 const hue = computed(() => hueForPath(props.path, tagInfos.value));
-const colors = computed(() => (hue.value === null ? null : swatch(hue.value)));
+const colors = computed(() => (hue.value === null ? null : swatch(hue.value, isDark.value)));
 const selected = computed(() => info.value !== undefined && store.filter.tagIds.includes(info.value.id));
 const tint = computed(() => (colors.value ? { background: selected.value ? colors.value.solid : colors.value.bg, color: selected.value ? '#fff' : colors.value.fg } : undefined));
 const hint = computed(() => {
@@ -71,7 +71,7 @@ button.chip:hover {
 .chip.missing {
   color: var(--warn);
   background: var(--warn-soft);
-  border: 1px dashed #e3c68a;
+  border: 1px dashed var(--warn-line);
 }
 
 .text {

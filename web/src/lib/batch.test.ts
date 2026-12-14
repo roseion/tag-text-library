@@ -12,6 +12,7 @@ const text = (key: string, tags: string[]): TextRecord => ({
   created: null,
   updated: null,
   source: null,
+  note: null,
   file: `${key}.md`,
 });
 

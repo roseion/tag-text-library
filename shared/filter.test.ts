@@ -22,6 +22,7 @@ const rec = (key: string, title: string, tags: string[], body = ''): TextRecord 
   created: '2026-01-01',
   updated: `2026-01-0${6 - Number(key.slice(1))}`,
   source: null,
+  note: null,
   file: `${key}.md`,
 });
 
@@ -70,10 +71,17 @@ describe('filterTexts', () => {
     expect(keys(withFilter({ tagIds: ['soft', 'web'], mode: 'and' }))).toEqual(['t2']);
   });
 
-  it('搜索：多个词都要命中，不区分大小写，可搜标题、正文、标签', () => {
+  it('搜索：多个词都要命中，不区分大小写，可搜标题、正文、标签、来源、备注', () => {
     expect(keys(withFilter({ query: '单元 网络搜索' }))).toEqual(['t2']);
     expect(keys(withFilter({ query: 'hello' }))).toEqual(['t3']);
     expect(keys(withFilter({ query: '完全不存在' }))).toEqual([]);
+    const withSource = texts.map((item) => (item.key === 't1' ? { ...item, source: '小红书', note: '发版前核对用' } : item));
+    expect(filterTexts(withSource, buildTagInfos(tree, withSource), { ...defaultFilter, query: '小红书' }).map((t) => t.key)).toEqual([
+      't1',
+    ]);
+    expect(filterTexts(withSource, buildTagInfos(tree, withSource), { ...defaultFilter, query: '发版前' }).map((t) => t.key)).toEqual([
+      't1',
+    ]);
   });
 
   it('未分类与待整理', () => {

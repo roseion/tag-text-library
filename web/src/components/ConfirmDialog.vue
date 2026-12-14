@@ -14,7 +14,9 @@ import { resolveConfirm, store } from '../store.ts';
     <template v-if="store.confirm">
       <p v-if="store.confirm.message" class="confirm-message">{{ store.confirm.message }}</p>
       <div class="confirm-actions">
-        <button class="btn" type="button" @click="resolveConfirm(false)">取消</button>
+        <button v-if="store.confirm.cancelText !== null" class="btn" type="button" @click="resolveConfirm(false)">
+          {{ store.confirm.cancelText }}
+        </button>
         <button
           class="btn"
           :class="store.confirm.danger ? 'btn-danger' : 'btn-primary'"

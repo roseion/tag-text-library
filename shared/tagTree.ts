@@ -198,7 +198,7 @@ export function ensureTagPaths(tags: TagNode[], paths: string[], newId: () => st
     if (!raw.trim()) continue;
     let parentId: string | null = null;
     for (const segment of raw.split('/').map((s) => s.trim()).filter(Boolean)) {
-      const found: TagNode | undefined = siblingsOf(next, parentId).find((n) => n.name === segment);
+      const found: TagNode | undefined = siblingsOf(next, parentId).find((n) => sameName(n.name, segment));
       if (found) {
         parentId = found.id;
         continue;

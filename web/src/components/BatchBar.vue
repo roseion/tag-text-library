@@ -192,7 +192,7 @@ async function submit(): Promise<void> {
   gap: 8px;
   margin: 0 20px 16px;
   padding: 8px 8px 8px 14px;
-  border: 1px solid #bfe0d6;
+  border: 1px solid var(--accent-line);
   border-radius: var(--radius);
   background: var(--accent-soft);
   box-shadow: var(--shadow-1);

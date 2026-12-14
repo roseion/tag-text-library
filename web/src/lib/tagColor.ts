@@ -23,8 +23,15 @@ export function hueForPath(path: string, tagInfos: TagInfo[]): number | null {
   return hueOf(node.id);
 }
 
-/** 由色相派生出三种可用的颜色：浅底、深字、实心。 */
-export function swatch(hue: number): { bg: string; fg: string; solid: string } {
+/** 由色相派生出三种可用的颜色：浅/暗底、对比字、实心。 */
+export function swatch(hue: number, dark = false): { bg: string; fg: string; solid: string } {
+  if (dark) {
+    return {
+      bg: `hsl(${hue} 34% 22%)`,
+      fg: `hsl(${hue} 70% 82%)`,
+      solid: `hsl(${hue} 52% 44%)`,
+    };
+  }
   return {
     bg: `hsl(${hue} 55% 94%)`,
     fg: `hsl(${hue} 45% 26%)`,

@@ -7,11 +7,15 @@ import BatchBar from '../components/BatchBar.vue';
 import { copyText } from '../lib/clipboard.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { hueForPath, swatch } from '../lib/tagColor.ts';
+import { textSnippet, type TextLayout } from '../lib/viewMode.ts';
 import {
   allTexts,
   clearSelection,
-  openEdit,
+  isDark,
+  openNote,
+  openReader,
   selectAllVisible,
+  setTextLayout,
   store,
   tagInfos,
   toast,
@@ -30,6 +34,7 @@ const includeDescendants = computed({
 });
 const mode = computed({ get: () => store.filter.mode, set: (value: FilterMode) => updateFilter({ mode: value }) });
 const sort = computed({ get: () => store.filter.sort, set: (value: SortKey) => updateFilter({ sort: value }) });
+const layout = computed<TextLayout>(() => store.textLayout);
 
 const topTags = computed(() => store.state?.tags ?? []);
 const selectedInfos = computed(() => tagInfos.value.filter((info) => store.filter.tagIds.includes(info.id)));
@@ -53,12 +58,11 @@ function edges(record: TextRecord): string[] {
       record.tags.map((path) => hueForPath(path, tagInfos.value)).filter((hue): hue is number => hue !== null),
     ),
   ].slice(0, 4);
-  return hues.length ? hues.map((hue) => swatch(hue).solid) : ['var(--line-strong)'];
+  return hues.length ? hues.map((hue) => swatch(hue, isDark.value).solid) : ['var(--line-strong)'];
 }
 
-function snippet(record: TextRecord): string {
-  const text = record.body.replace(/\s+/g, ' ').trim();
-  return text.length > 90 ? `${text.slice(0, 90)}…` : text;
+function snippet(record: TextRecord, max = 90): string {
+  return textSnippet(record.body, max);
 }
 
 async function copy(record: TextRecord): Promise<void> {
@@ -155,7 +159,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           v-model="query"
           class="input search"
           type="search"
-          placeholder="搜索标题、正文、标签（按 / 跳到这里）"
+          placeholder="搜索标题、正文、标签、来源、备注（按 / 跳到这里）"
           aria-label="搜索"
         />
         <div v-if="selectedInfos.length > 1" class="mode" role="group" aria-label="多个标签的组合方式">
@@ -167,6 +171,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           <option value="created">最近创建</option>
           <option value="title">按标题</option>
         </select>
+        <div class="layout-switch" role="group" aria-label="显示模式">
+          <button
+            type="button"
+            :class="{ active: layout === 'list' }"
+            :aria-pressed="layout === 'list'"
+            title="列表模式"
+            @click="setTextLayout('list')"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path fill="currentColor" d="M2 3.25h12v1.5H2zm0 4h12v1.5H2zm0 4h12v1.5H2z" />
+            </svg>
+            <span>列表</span>
+          </button>
+          <button
+            type="button"
+            :class="{ active: layout === 'card' }"
+            :aria-pressed="layout === 'card'"
+            title="卡片模式"
+            @click="setTextLayout('card')"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path fill="currentColor" d="M2 2h5.25v5.25H2zm6.75 0H14v5.25H8.75zM2 8.75h5.25V14H2zm6.75 0H14V14H8.75z" />
+            </svg>
+            <span>卡片</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="selectedInfos.length" class="active-tags">
@@ -187,43 +217,112 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         <button v-else-if="visibleTexts.length" type="button" class="link" @click="selectAllVisible">全选</button>
       </p>
 
-      <ul v-if="visibleTexts.length" class="list">
-        <li v-for="record in visibleTexts" :key="record.key" class="row" :class="{ picked: isSelected(record.key) }">
-          <span class="edge" aria-hidden="true">
-            <i v-for="(color, index) in edges(record)" :key="index" :style="{ background: color }"></i>
-          </span>
-          <input
-            type="checkbox"
-            class="pick"
-            :checked="isSelected(record.key)"
-            :aria-label="`选择「${record.title}」`"
-            @change="toggleSelected(record.key, ($event.target as HTMLInputElement).checked)"
-          />
-          <div
-            class="body"
-            role="button"
-            tabindex="0"
-            :aria-label="`打开「${record.title}」`"
-            @click="openEdit(record)"
-            @keydown.enter.prevent="openEdit(record)"
-          >
-            <span class="row-top">
-              <span class="title">{{ record.title }}</span>
-              <span class="tags">
-                <TagChip v-for="path in record.tags.slice(0, 6)" :key="path" :path="path" />
-                <span v-if="record.tags.length > 6" class="num more">+{{ record.tags.length - 6 }}</span>
+      <template v-if="visibleTexts.length">
+        <ul v-if="layout === 'list'" class="list">
+          <li v-for="record in visibleTexts" :key="record.key" class="row" :class="{ picked: isSelected(record.key) }">
+            <span class="edge" aria-hidden="true">
+              <i v-for="(color, index) in edges(record)" :key="index" :style="{ background: color }"></i>
+            </span>
+            <input
+              type="checkbox"
+              class="pick"
+              :checked="isSelected(record.key)"
+              :aria-label="`选择「${record.title}」`"
+              @change="toggleSelected(record.key, ($event.target as HTMLInputElement).checked)"
+            />
+            <div
+              class="body"
+              role="button"
+              tabindex="0"
+              :aria-label="`打开「${record.title}」`"
+              @click="openReader(record)"
+              @keydown.enter.prevent="openReader(record)"
+            >
+              <span class="row-top">
+                <span class="title">{{ record.title }}</span>
+                <span class="tags">
+                  <TagChip v-for="path in record.tags.slice(0, 6)" :key="path" :path="path" />
+                  <span v-if="record.tags.length > 6" class="num more">+{{ record.tags.length - 6 }}</span>
+                </span>
               </span>
+              <span class="row-bottom">
+                <span class="snippet">{{ snippet(record) || '（正文为空）' }}</span>
+                <span class="meta num">{{ formatDateTime(record.updated) }}</span>
+              </span>
+            </div>
+            <button
+              v-if="record.note"
+              type="button"
+              class="note-btn"
+              :title="record.note"
+              @click="openNote(record)"
+            >
+              备注
+            </button>
+            <button type="button" class="copy" :class="{ done: copiedKey === record.key }" @click="copy(record)">
+              {{ copiedKey === record.key ? '已复制' : '复制' }}
+            </button>
+          </li>
+        </ul>
+
+        <ul v-else class="list cards">
+          <li v-for="record in visibleTexts" :key="record.key" class="card" :class="{ picked: isSelected(record.key) }">
+            <span class="card-edge" aria-hidden="true">
+              <i v-for="(color, index) in edges(record)" :key="index" :style="{ background: color }"></i>
             </span>
-            <span class="row-bottom">
-              <span class="snippet">{{ snippet(record) || '（正文为空）' }}</span>
-              <span class="meta num">{{ formatDateTime(record.updated) }}</span>
-            </span>
-          </div>
-          <button type="button" class="copy" :class="{ done: copiedKey === record.key }" @click="copy(record)">
-            {{ copiedKey === record.key ? '已复制' : '复制' }}
-          </button>
-        </li>
-      </ul>
+            <div class="card-inner">
+              <div class="card-head">
+                <input
+                  type="checkbox"
+                  class="pick"
+                  :checked="isSelected(record.key)"
+                  :aria-label="`选择「${record.title}」`"
+                  @change="toggleSelected(record.key, ($event.target as HTMLInputElement).checked)"
+                />
+                <button
+                  type="button"
+                  class="card-title"
+                  :title="record.title"
+                  @click="openReader(record)"
+                >
+                  {{ record.title }}
+                </button>
+              </div>
+              <div
+                class="card-preview"
+                role="button"
+                tabindex="0"
+                :aria-label="`打开「${record.title}」`"
+                @click="openReader(record)"
+                @keydown.enter.prevent="openReader(record)"
+              >
+                <p class="card-snippet">{{ snippet(record, 220) || '（正文为空）' }}</p>
+              </div>
+              <div class="card-tags">
+                <TagChip v-for="path in record.tags.slice(0, 2)" :key="path" :path="path" />
+                <span v-if="record.tags.length > 2" class="num more">+{{ record.tags.length - 2 }}</span>
+              </div>
+              <div class="card-foot">
+                <span class="meta num">{{ formatDateTime(record.updated) }}</span>
+                <div class="card-actions">
+                  <button
+                    v-if="record.note"
+                    type="button"
+                    class="note-btn note-btn-sm"
+                    :title="record.note"
+                    @click="openNote(record)"
+                  >
+                    备注
+                  </button>
+                  <button type="button" class="copy copy-sm" :class="{ done: copiedKey === record.key }" @click="copy(record)">
+                    {{ copiedKey === record.key ? '已复制' : '复制' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </template>
 
       <div v-else class="empty">
         <strong>{{ counts.all === 0 ? '还没有文本' : '没有符合条件的文本' }}</strong>
@@ -376,6 +475,42 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 .sort {
   width: 124px;
   height: 36px;
+}
+
+.layout-switch {
+  display: flex;
+  flex: none;
+  height: 36px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.layout-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.layout-switch button:hover:not(.active) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.layout-switch button + button {
+  border-left: 1px solid var(--line-strong);
+}
+
+.layout-switch button.active {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .active-tags {
@@ -539,6 +674,162 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
+}
+
+.copy-sm {
+  min-width: 58px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.note-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 13px;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.note-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.note-btn-sm {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.card-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- 卡片模式 ---------- */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  align-content: start;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  height: 196px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-1);
+}
+
+.card.picked {
+  border-color: var(--accent);
+}
+
+.card-edge {
+  display: flex;
+  flex: none;
+  gap: 1px;
+  height: 4px;
+}
+
+.card-edge i {
+  flex: 1;
+}
+
+.card-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px 12px;
+}
+
+.card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-title:hover {
+  color: var(--accent-hover);
+}
+
+.card-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.card-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.card-tags {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  overflow: hidden;
+}
+
+.card-tags :deep(.chip) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.card-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 
 @media (max-width: 860px) {

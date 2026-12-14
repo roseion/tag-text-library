@@ -184,6 +184,16 @@ describe('ensureTagPaths', () => {
   it('忽略空路径', () => {
     expect(ensureTagPaths(fixture(), ['', ' '], newId)).toEqual(fixture());
   });
+
+  it('同级已存在大小写不同的同名标签时复用原节点，不重复创建', () => {
+    let n = 0;
+    const base = ensureTagPaths(fixture(), ['AI'], () => `b${++n}`);
+    const next = ensureTagPaths(base, ['ai', 'ai/写作'], () => `t${++n}`);
+    const topAi = next.filter((node) => node.name.toLowerCase() === 'ai');
+    expect(topAi).toHaveLength(1);
+    expect(topAi[0].name).toBe('AI');
+    expect(topAi[0].children.map((c) => c.name)).toEqual(['写作']);
+  });
 });
 
 describe('diffTrees / remapTags', () => {

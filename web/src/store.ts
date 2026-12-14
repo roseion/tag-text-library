@@ -10,9 +10,25 @@ import {
   type TextRecord,
 } from '@shared/types.ts';
 import * as api from './api.ts';
-import { editorProblem, textPatch } from './lib/editor.ts';
+import { editorProblem, inTreeOrder, parseManualTags, textPatch } from './lib/editor.ts';
+import {
+  DARK_SKIN_KEY,
+  LIGHT_SKIN_KEY,
+  THEME_MODE_KEY,
+  parseDarkSkin,
+  parseLightSkin,
+  parseThemeMode,
+  resolveSkin,
+  resolveTheme,
+  type DarkSkin,
+  type LightSkin,
+  type ResolvedTheme,
+  type SkinId,
+  type ThemeMode,
+} from './lib/theme.ts';
+import { TEXT_LAYOUT_KEY, parseTextLayout, type TextLayout } from './lib/viewMode.ts';
 
-export type View = 'libraries' | 'texts' | 'tags';
+export type View = 'libraries' | 'texts' | 'sources' | 'tags';
 
 export interface Toast {
   id: number;
@@ -25,6 +41,7 @@ export interface EditorDraft {
   title: string;
   body: string;
   source: string;
+  note: string;
   tags: string[];
 }
 
@@ -33,6 +50,10 @@ export interface EditorState extends EditorDraft {
   mode: 'create' | 'edit';
   /** 编辑时是文本的 key */
   key: string;
+  /** 本次手填、将在保存时新建为顶层标签的名称 */
+  newTags: string[];
+  /** 手填标签输入框的当前内容 */
+  tagInput: string;
   /** 打开时的内容，用来判断有没有改动、哪些字段改了 */
   original: EditorDraft | null;
   saving: boolean;
@@ -42,6 +63,7 @@ interface ConfirmRequest {
   title: string;
   message: string;
   okText: string;
+  cancelText: string | null;
   danger: boolean;
   resolve: (ok: boolean) => void;
 }
@@ -49,8 +71,45 @@ interface ConfirmRequest {
 const LAST_LIBRARY = 'taglib.lastLibrary';
 const filterKey = (libraryId: string): string => `taglib.filter.${libraryId}`;
 
+function loadTextLayout(): TextLayout {
+  try {
+    return parseTextLayout(window.localStorage.getItem(TEXT_LAYOUT_KEY));
+  } catch {
+    return 'list';
+  }
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // 忽略存储受限异常
+  }
+}
+
+const mediaDark =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
+
 export const store = reactive({
   view: 'libraries' as View,
+  textLayout: loadTextLayout() as TextLayout,
+  themeOpen: false,
+  theme: {
+    mode: parseThemeMode(readStorage(THEME_MODE_KEY)) as ThemeMode,
+    lightSkin: parseLightSkin(readStorage(LIGHT_SKIN_KEY)) as LightSkin,
+    darkSkin: parseDarkSkin(readStorage(DARK_SKIN_KEY)) as DarkSkin,
+    systemDark: mediaDark?.matches ?? false,
+  },
   libraries: [] as LibrarySummary[],
   state: null as LibraryState | null,
   filter: { ...defaultFilter } as FilterState,
@@ -63,10 +122,15 @@ export const store = reactive({
     title: '',
     body: '',
     source: '',
+    note: '',
     tags: [],
+    newTags: [],
+    tagInput: '',
     original: null,
     saving: false,
   } as EditorState,
+  readerKey: null as string | null,
+  noteView: null as TextRecord | null,
   importOpen: false,
   confirm: null as ConfirmRequest | null,
 });
@@ -76,6 +140,57 @@ export const store = reactive({
 export const tagInfos = computed<TagInfo[]>(() => store.state?.tagInfos ?? []);
 export const allTexts = computed<TextRecord[]>(() => store.state?.texts ?? []);
 export const visibleTexts = computed<TextRecord[]>(() => filterTexts(allTexts.value, tagInfos.value, store.filter));
+export const sourceCount = computed<number>(
+  () => new Set(allTexts.value.map((text) => (text.source ?? '').trim()).filter(Boolean)).size,
+);
+export const readerRecord = computed<TextRecord | null>(() =>
+  store.readerKey ? (allTexts.value.find((text) => text.key === store.readerKey) ?? null) : null,
+);
+export const resolvedTheme = computed<ResolvedTheme>(() => resolveTheme(store.theme.mode, store.theme.systemDark));
+export const isDark = computed<boolean>(() => resolvedTheme.value === 'dark');
+export const activeSkin = computed<SkinId>(() =>
+  resolveSkin(resolvedTheme.value, store.theme.lightSkin, store.theme.darkSkin),
+);
+
+function applyThemeToDom(): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.dataset.theme = resolvedTheme.value;
+  root.dataset.skin = activeSkin.value;
+  root.style.colorScheme = resolvedTheme.value;
+}
+
+applyThemeToDom();
+mediaDark?.addEventListener('change', (event) => {
+  store.theme.systemDark = event.matches;
+  applyThemeToDom();
+});
+
+export function setThemeMode(mode: ThemeMode): void {
+  store.theme.mode = mode;
+  writeStorage(THEME_MODE_KEY, mode);
+  applyThemeToDom();
+}
+
+export function setLightSkin(skin: LightSkin): void {
+  store.theme.lightSkin = skin;
+  writeStorage(LIGHT_SKIN_KEY, skin);
+  if (store.theme.mode === 'dark') {
+    store.theme.mode = 'light';
+    writeStorage(THEME_MODE_KEY, 'light');
+  }
+  applyThemeToDom();
+}
+
+export function setDarkSkin(skin: DarkSkin): void {
+  store.theme.darkSkin = skin;
+  writeStorage(DARK_SKIN_KEY, skin);
+  if (store.theme.mode === 'light') {
+    store.theme.mode = 'dark';
+    writeStorage(THEME_MODE_KEY, 'dark');
+  }
+  applyThemeToDom();
+}
 
 // ---------- 提示与确认 ----------
 
@@ -91,15 +206,32 @@ export function toast(kind: 'ok' | 'error', text: string): void {
 
 export const describeError = (error: unknown): string => (error instanceof Error ? error.message : '操作失败，请重试');
 
-export function confirm(options: { title: string; message?: string; okText?: string; danger?: boolean }): Promise<boolean> {
+export function confirm(options: {
+  title: string;
+  message?: string;
+  okText?: string;
+  cancelText?: string | null;
+  danger?: boolean;
+}): Promise<boolean> {
   return new Promise((resolve) => {
     store.confirm = {
       title: options.title,
       message: options.message ?? '',
       okText: options.okText ?? '确定',
+      cancelText: options.cancelText === undefined ? '取消' : options.cancelText,
       danger: options.danger ?? false,
       resolve,
     };
+  });
+}
+
+export async function alertDialog(options: { title: string; message?: string; okText?: string }): Promise<void> {
+  await confirm({
+    title: options.title,
+    message: options.message,
+    okText: options.okText ?? '知道了',
+    cancelText: null,
+    danger: false,
   });
 }
 
@@ -119,6 +251,13 @@ export async function refreshState(): Promise<void> {
   if (!store.state) return;
   store.state = await api.getState(store.state.library.id);
   store.selection = store.selection.filter((key) => store.state!.texts.some((text) => text.key === key));
+  if (store.noteView) {
+    const latest = store.state.texts.find((text) => text.key === store.noteView!.key) ?? null;
+    store.noteView = latest && latest.note ? latest : null;
+  }
+  if (store.readerKey && !store.state.texts.some((text) => text.key === store.readerKey)) {
+    store.readerKey = null;
+  }
 }
 
 export async function openLibrary(id: string): Promise<void> {
@@ -126,6 +265,8 @@ export async function openLibrary(id: string): Promise<void> {
   const saved = window.localStorage.getItem(filterKey(id));
   store.filter = { ...defaultFilter, ...(saved ? (JSON.parse(saved) as Partial<FilterState>) : {}) };
   store.selection = [];
+  store.readerKey = null;
+  store.noteView = null;
   store.view = 'texts';
   window.localStorage.setItem(LAST_LIBRARY, id);
 }
@@ -136,12 +277,23 @@ export async function showLibraries(): Promise<void> {
   store.selection = [];
   store.importOpen = false;
   store.editor.open = false;
+  store.readerKey = null;
+  store.noteView = null;
   await loadLibraries();
 }
 
 export async function setView(view: View): Promise<void> {
   if (view === 'libraries') return showLibraries();
   store.view = view;
+}
+
+export function setTextLayout(layout: TextLayout): void {
+  store.textLayout = layout;
+  try {
+    window.localStorage.setItem(TEXT_LAYOUT_KEY, layout);
+  } catch {
+    // 忽略存储受限异常
+  }
 }
 
 export async function renameCurrentLibrary(name: string): Promise<void> {
@@ -191,6 +343,8 @@ export function toggleTag(id: string, additive = false): void {
       ? []
       : [id];
   updateFilter({ tagIds: next, special: 'none' });
+  if (store.view === 'sources') store.view = 'texts';
+  if (store.readerKey !== null) store.readerKey = null;
 }
 
 // ---------- 多选与批量操作 ----------
@@ -210,10 +364,28 @@ const pickDraft = (draft: EditorDraft): EditorDraft => ({
   title: draft.title,
   body: draft.body,
   source: draft.source,
+  note: draft.note,
   tags: [...draft.tags],
 });
 
+export function openReader(record: TextRecord): void {
+  store.readerKey = record.key;
+}
+
+export function closeReader(): void {
+  store.readerKey = null;
+}
+
+export function openNote(record: TextRecord): void {
+  store.noteView = record;
+}
+
+export function closeNote(): void {
+  store.noteView = null;
+}
+
 export function openCreate(): void {
+  store.readerKey = null;
   Object.assign(store.editor, {
     open: true,
     mode: 'create',
@@ -221,19 +393,79 @@ export function openCreate(): void {
     title: '',
     body: '',
     source: '',
+    note: '',
     tags: [],
+    newTags: [],
+    tagInput: '',
     original: null,
     saving: false,
   });
 }
 
 export function openEdit(record: TextRecord): void {
-  const draft = pickDraft({ title: record.title, body: record.body, source: record.source ?? '', tags: record.tags });
-  Object.assign(store.editor, { ...draft, open: true, mode: 'edit', key: record.key, original: draft, saving: false });
+  store.readerKey = null;
+  const draft = pickDraft({
+    title: record.title,
+    body: record.body,
+    source: record.source ?? '',
+    note: record.note ?? '',
+    tags: record.tags,
+  });
+  Object.assign(store.editor, {
+    ...draft,
+    open: true,
+    mode: 'edit',
+    key: record.key,
+    newTags: [],
+    tagInput: '',
+    original: draft,
+    saving: false,
+  });
 }
 
 export function closeEditor(): void {
   store.editor.open = false;
+}
+
+export function removeNewTag(name: string): void {
+  store.editor.newTags = store.editor.newTags.filter((item) => item !== name);
+}
+
+/** 解析并暂存手填的新标签。顶层重名弹窗拦截；子标签重名弹窗询问去勾选或仍建顶层。 */
+export async function commitManualTagInput(): Promise<boolean> {
+  const editor = store.editor;
+  if (editor.tagInput.trim() === '') return true;
+  const res = parseManualTags(editor.tagInput, tagInfos.value, editor.newTags, editor.tags);
+  if (res.error) {
+    toast('error', res.error);
+    return false;
+  }
+  if (res.topDuplicates.length > 0) {
+    const lines = res.topDuplicates.map((item) => `「${item.name}」已存在（顶层）`);
+    await alertDialog({
+      title: '已有标签重名',
+      message: `${lines.join('\n')}\n\n请直接在下方标签树中勾选，或更换其他名称。`,
+      okText: '知道了',
+    });
+    return false;
+  }
+  if (res.childDuplicates.length > 0) {
+    const lines = res.childDuplicates.map((item) => `「${item.name}」已存在于「${item.paths.join('」「')}」`);
+    const proceed = await confirm({
+      title: '已有标签重名',
+      message: `${lines.join('\n')}\n\n要仍将其新建为顶层标签，还是返回下方标签树勾选？`,
+      okText: '仍建为顶层',
+      cancelText: '去勾选已有标签',
+    });
+    if (!proceed) return false;
+  }
+  if (res.candidates.length > 0) {
+    const existingLower = new Set(editor.newTags.map((item) => item.toLowerCase()));
+    const added = res.candidates.filter((name) => !existingLower.has(name.toLowerCase()));
+    editor.newTags = [...editor.newTags, ...added];
+  }
+  editor.tagInput = '';
+  return true;
 }
 
 /** 编辑器里有没有还没保存的改动。 */
@@ -241,9 +473,15 @@ export const editorDirty = computed<boolean>(() => {
   const editor = store.editor;
   if (!editor.open) return false;
   const current = pickDraft(editor);
+  const hasManual = editor.newTags.length > 0 || editor.tagInput.trim() !== '';
   return editor.original === null
-    ? current.title !== '' || current.body !== '' || current.source !== '' || current.tags.length > 0
-    : JSON.stringify(current) !== JSON.stringify(editor.original);
+    ? current.title !== '' ||
+      current.body !== '' ||
+      current.source !== '' ||
+      current.note !== '' ||
+      current.tags.length > 0 ||
+      hasManual
+    : JSON.stringify(current) !== JSON.stringify(editor.original) || hasManual;
 });
 
 /** 关闭编辑器；有未保存的改动时先问一句。 */
@@ -259,21 +497,63 @@ export async function saveEditor(): Promise<boolean> {
   const editor = store.editor;
   if (!store.state || editor.saving) return false;
   // 保存按钮在有问题时是灰的；这里再拦一道，是为了 Ctrl+Enter 也能给出提示
-  const problem = editorProblem({ title: editor.title, tags: editor.tags });
+  const problem = editorProblem({
+    title: editor.title,
+    tags: editor.tags,
+    newTags: editor.newTags,
+    tagInput: editor.tagInput,
+  });
   if (problem) {
     toast('error', problem);
     return false;
   }
-  const creating = editor.mode === 'create';
-  const draft = pickDraft(editor);
-  // 编辑时只提交真正改动的字段；一处都没改就不打扰文件
-  if (!creating && textPatch(editor.original!, draft) === null) {
-    closeEditor();
-    toast('ok', '没有改动');
-    return true;
+  if (!(await commitManualTagInput())) return false;
+  if (editor.tags.length + editor.newTags.length === 0) {
+    toast('error', '至少选择一个标签');
+    return false;
   }
+  if (editor.newTags.length > 0) {
+    const topByLower = new Map(
+      tagInfos.value
+        .filter((info) => info.parentId === null)
+        .map((info) => [info.name.trim().toLowerCase(), info.path] as const),
+    );
+    const conflict = editor.newTags.filter((name) => topByLower.has(name.trim().toLowerCase()));
+    if (conflict.length > 0) {
+      const lines = conflict.map((name) => `「${name}」已存在（顶层）`);
+      await alertDialog({
+        title: '已有标签重名',
+        message: `${lines.join('\n')}\n\n请直接在下方标签树中勾选，或移出待新建标签后更换名称。`,
+        okText: '知道了',
+      });
+      return false;
+    }
+  }
+
+  const creating = editor.mode === 'create';
   editor.saving = true;
   try {
+    if (editor.newTags.length > 0) {
+      const pending = [...editor.newTags];
+      const nextState = await api.ensureTags(store.state.library.id, pending);
+      // 先同步已落盘的新标签并清空 newTags：即使后续保存文本失败，重试也不会自己和自己重名
+      store.state = nextState;
+      const topByLower = new Map(
+        nextState.tagInfos
+          .filter((info) => info.parentId === null)
+          .map((info) => [info.name.trim().toLowerCase(), info.path] as const),
+      );
+      const resolved = pending.map((name) => topByLower.get(name.trim().toLowerCase()) ?? name);
+      editor.tags = inTreeOrder([...new Set([...editor.tags, ...resolved])], nextState.tagInfos);
+      editor.newTags = [];
+    }
+    const draft = pickDraft(editor);
+    // 编辑时只提交真正改动的字段；一处都没改就不打扰文件
+    if (!creating && textPatch(editor.original!, draft) === null) {
+      closeEditor();
+      toast('ok', '没有改动');
+      return true;
+    }
     if (creating) await api.createText(store.state.library.id, draft);
     else await api.updateText(store.state.library.id, editor.key, textPatch(editor.original!, draft)!);
     closeEditor();

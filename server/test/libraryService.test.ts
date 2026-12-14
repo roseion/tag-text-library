@@ -310,6 +310,68 @@ describe('批量与导入', () => {
     expect(svc.getState(lib.id).texts.every((t) => t.tags.length === 1)).toBe(true);
   });
 
+  it('批量修改/合并/清空来源：正文逐字节不变且支持一步撤销', () => {
+    const lib = svc.createLibrary('库');
+    svc.createTag(lib.id, { parentId: null, name: 'A' });
+    const crlfBody = '第一行\r\n  第二行\r\n';
+    const a = svc.createText(lib.id, { title: '甲', body: crlfBody, tags: ['A'], source: '旧来源1' });
+    const b = svc.createText(lib.id, { title: '乙', body: '普通正文\n', tags: ['A'], source: '旧来源2' });
+    const fileA = path.join(lib.path, 'texts', a.file);
+    const fileB = path.join(lib.path, 'texts', b.file);
+    const beforeA = read(fileA);
+    const beforeB = read(fileB);
+
+    expect(svc.batchUpdateSource(lib.id, { keys: [a.key, b.key], source: '统一来源' })).toEqual({ affected: 2 });
+    const afterMerge = svc.getState(lib.id);
+    expect(afterMerge.texts.map((t) => t.source)).toEqual(['统一来源', '统一来源']);
+    expect(afterMerge.texts.find((t) => t.key === a.key)?.body).toBe(crlfBody);
+    expect(afterMerge.undo?.label).toBe('修改来源');
+
+    // 一步撤销恢复原文件逐字节一致
+    expect(svc.undo(lib.id)).toBe(true);
+    expect(read(fileA)).toBe(beforeA);
+    expect(read(fileB)).toBe(beforeB);
+
+    // 清空来源移除 YAML 头部 source 行且正文不变
+    expect(svc.batchUpdateSource(lib.id, { keys: [a.key], source: null })).toEqual({ affected: 1 });
+    expect(svc.getState(lib.id).texts.find((t) => t.key === a.key)?.source).toBeNull();
+    expect(read(fileA)).not.toContain('source:');
+    expect(svc.getState(lib.id).texts.find((t) => t.key === a.key)?.body).toBe(crlfBody);
+  });
+
+  it('备注读写与清空：只改备注、改标签、改来源时正文逐字节不变且备注不丢失', () => {
+    const lib = svc.createLibrary('库');
+    const tag = svc.createTag(lib.id, { parentId: null, name: 'A' });
+    const crlfBody = '提示词正文\r\n第二行\r\n';
+    const rec = svc.createText(lib.id, {
+      title: '带备注文本',
+      body: crlfBody,
+      tags: ['A'],
+      source: '小红书',
+      note: '第一行说明\r\n第二行注意',
+    });
+    expect(rec.note).toBe('第一行说明\n第二行注意');
+    expect(rec.body).toBe(crlfBody);
+
+    // 只改备注，不动正文
+    const updated = svc.updateText(lib.id, rec.key, { note: '更新后的使用说明' });
+    expect(updated.note).toBe('更新后的使用说明');
+    expect(updated.body).toBe(crlfBody);
+
+    // 改标签名、改来源后备注依然完整保留
+    svc.renameTag(lib.id, tag.id, 'A新');
+    svc.batchUpdateSource(lib.id, { keys: [rec.key], source: '知乎' });
+    const afterOps = svc.getState(lib.id).texts.find((t) => t.key === rec.key)!;
+    expect(afterOps.note).toBe('更新后的使用说明');
+    expect(afterOps.body).toBe(crlfBody);
+
+    // 清空备注时移除 YAML 里的 note 字段且正文逐字节不变
+    const cleared = svc.updateText(lib.id, rec.key, { note: '   ' });
+    expect(cleared.note).toBeNull();
+    expect(cleared.body).toBe(crlfBody);
+    expect(read(lib.path, 'texts', cleared.file)).not.toContain('note:');
+  });
+
   it('批量删除移入 .trash，并且不占用撤销', () => {
     const { lib, keys } = setup();
     const undoBefore = svc.getState(lib.id).undo;
@@ -350,5 +412,85 @@ describe('批量与导入', () => {
     const fixed = svc.getState(lib.id).texts.find((t) => t.key === 'ext')!;
     expect(fixed.invalidTags).toEqual([]);
     expect(fixed.tags).toEqual(['软件/测试']);
+  });
+});
+
+describe('备份与恢复', () => {
+  it('全库与单库导出；存为新库后标签树、来源、备注与 CRLF 正文逐字节一致', () => {
+    const lib1 = svc.createLibrary('AI提示词库');
+    const lib2 = svc.createLibrary('日常模板');
+    const soft = svc.createTag(lib1.id, { parentId: null, name: '软件' });
+    svc.createTag(lib1.id, { parentId: soft.id, name: '设计' });
+    const crlfBody = '第一行\r\n  第二行\r\n';
+    const rec = svc.createText(lib1.id, {
+      title: '架构评审',
+      body: crlfBody,
+      tags: ['软件/设计'],
+      source: '小红书',
+      note: '发版前使用\n注意核对接口',
+    });
+    const rawOriginal = read(lib1.path, 'texts', rec.file);
+
+    const fullBundle = svc.exportBackup();
+    expect(fullBundle.libraries).toHaveLength(2);
+    const singleBundle = svc.exportBackup(lib1.id);
+    expect(singleBundle.libraries).toHaveLength(1);
+
+    // 存为新库：不覆盖原库，自动加 (备份) 后缀
+    const res = svc.importBackup(singleBundle, [{ index: 0, mode: 'create' }]);
+    expect(res.imported).toBe(1);
+    expect(res.overwritten).toBe(0);
+    const created = res.libraries[0];
+    expect(created.name).toBe('AI提示词库 (备份)');
+    expect(created.id).not.toBe(lib1.id);
+
+    const restoredState = svc.getState(created.id);
+    expect(restoredState.tagInfos.map((t) => t.path)).toEqual(['软件', '软件/设计']);
+    expect(restoredState.texts).toHaveLength(1);
+    expect(restoredState.texts[0].body).toBe(crlfBody);
+    expect(restoredState.texts[0].source).toBe('小红书');
+    expect(restoredState.texts[0].note).toBe('发版前使用\n注意核对接口');
+    expect(read(created.path, 'texts', restoredState.texts[0].file)).toBe(rawOriginal);
+    expect(svc.listLibraries()).toHaveLength(3);
+    expect(lib2.id).toBeTruthy();
+  });
+
+  it('覆盖原库：覆盖前自动把旧数据归档到 .trash，新内容逐字节还原', () => {
+    const lib = svc.createLibrary('我的库');
+    svc.createTag(lib.id, { parentId: null, name: '旧标签' });
+    const oldRec = svc.createText(lib.id, { title: '备份时的文本', body: '旧正文\r\n', tags: ['旧标签'] });
+    const bundle = svc.exportBackup(lib.id);
+
+    // 模拟备份之后用户改坏了库内容
+    svc.createText(lib.id, { title: '后来新增的', body: '后来内容', tags: ['旧标签'] });
+    svc.updateText(lib.id, oldRec.key, { body: '被改坏的正文' });
+
+    const res = svc.importBackup(bundle, [{ index: 0, mode: 'overwrite', targetLibraryId: lib.id }]);
+    expect(res.imported).toBe(0);
+    expect(res.overwritten).toBe(1);
+
+    const restored = svc.getState(lib.id);
+    expect(restored.texts.map((t) => [t.title, t.body])).toEqual([['备份时的文本', '旧正文\r\n']]);
+
+    // 确认覆盖前的旧文件已留底在 .trash/before-restore-*
+    const trashEntries = fs.readdirSync(path.join(lib.path, '.trash')).filter((name) => name.startsWith('before-restore-'));
+    expect(trashEntries).toHaveLength(1);
+    const archivedFiles = fs.readdirSync(path.join(lib.path, '.trash', trashEntries[0]));
+    expect(archivedFiles).toContain('tags.yaml');
+    expect(archivedFiles).toContain('后来新增的.md');
+  });
+
+  it('拒绝非法备份包与路径穿越文件名', () => {
+    expect(codeOf(() => svc.importBackup({ format: 'bad', version: 1, libraries: [] }))).toBe('INVALID_BACKUP');
+    expect(
+      codeOf(() =>
+        svc.importBackup({
+          format: 'tag-text-library-backup',
+          version: 1,
+          exportedAt: '',
+          libraries: [{ id: 'x', name: '恶意库', createdAt: '', tags: [], texts: [{ file: '../evil.md', content: 'x' }] }],
+        }),
+      ),
+    ).toBe('INVALID_BACKUP');
   });
 });
